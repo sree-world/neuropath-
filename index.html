@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NeuroPath - 3D Brain</title>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        background-color: #1a1a1a;
+      }
+      /* Style for the webcam preview feed in the corner */
+      #webcam-video {
+        position: absolute;
+        bottom: 20px;
+        right: 20px;
+        width: 240px;
+        height: 180px;
+        border-radius: 8px;
+        transform: scaleX(-1); /* Mirror view */
+        z-index: 10;
+        object-fit: cover;
+        border: 2px solid rgba(255, 255, 255, 0.2);
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Webcam element for MediaPipe -->
+    <video id="webcam-video" autoplay playsinline></video>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

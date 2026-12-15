@@ -1,0 +1,53 @@
+{
+  "region": "Brainstem",
+  "structures": [
+    {
+      "id": "midbrain",
+      "name": "Midbrain (Mesencephalon)",
+      "description": "The uppermost portion of the brainstem connecting the cerebrum to the pons; contains reflex centers for vision and hearing.",
+      "spatial_relation": "Located superior to the pons and inferior to the thalamus."
+    },
+    {
+      "id": "pons",
+      "name": "Pons",
+      "description": "A prominent structure situated between the midbrain and medulla acting as a major relay station between the cerebrum and cerebellum.",
+      "spatial_relation": "Positioned inferior to the midbrain and superior to the medulla oblongata."
+    },
+    {
+      "id": "medulla",
+      "name": "Medulla Oblongata",
+      "description": "The lower portion of the brainstem continuous with the spinal cord, regulating vital autonomic functions like respiration and heart rate.",
+      "spatial_relation": "Located inferior to the pons and superior to the spinal cord."
+    },
+    {
+      "id": "superior_colliculi",
+      "name": "Superior Colliculi",
+      "description": "Twin dorsal structures on the midbrain involved in visual reflexes and tracking.",
+      "spatial_relation": "Positioned on the posterior/dorsal aspect of the midbrain, superior to the inferior colliculi."
+    },
+    {
+      "id": "inferior_colliculi",
+      "name": "Inferior Colliculi",
+      "description": "Twin dorsal structures on the midbrain serving as a primary auditory relay center.",
+      "spatial_relation": "Located on the posterior/dorsal aspect of the midbrain, inferior to the superior colliculi."
+    },
+    {
+      "id": "cerebral_peduncles",
+      "name": "Cerebral Peduncles",
+      "description": "Paired fiber bundles connecting the cerebrum to the rest of the brainstem on the anterior side.",
+      "spatial_relation": "Found on the anterior/ventral aspect of the midbrain."
+    },
+    {
+      "id": "pyramids",
+      "name": "Medullary Pyramids",
+      "description": "Longitudinal ridges on the ventral surface of the medulla containing descending motor fibers (corticospinal tracts).",
+      "spatial_relation": "Located on the anterior surface of the medulla oblongata, lateral to the anterior median fissure."
+    },
+    {
+      "id": "olive",
+      "name": "Olivary Body (Olive)",
+      "description": "A prominent oval swelling on the ventrolateral surface of the medulla involved in motor learning and coordination.",
+      "spatial_relation": "Situated on the anterolateral surface of the medulla, lateral to the medullary pyramid."
+    }
+  ]
+}
