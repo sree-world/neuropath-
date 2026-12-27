@@ -2,10 +2,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { setHandGestureCallback } from './handTracking.js';
 
 // =====================================================
-// NEUROPATH 3.1
-// WHOLE BRAIN + BRAINSTEM + SMART ANATOMICAL LABELS
+// NEUROPATH 3.3.2
+// WHOLE BRAIN + BRAINSTEM + SMART LABELS
+// + INTEGRATED GESTURE CONTROL
 // =====================================================
 
 // 1. SCENE
@@ -42,7 +44,7 @@ renderer.domElement.style.height = '100%';
 
 document.body.appendChild(renderer.domElement);
 
-// 4. CONTROLS
+// 4. ORBIT CONTROLS
 const controls = new OrbitControls(camera, renderer.domElement);
 
 controls.enableDamping = true;
@@ -53,7 +55,155 @@ controls.enablePan = false;
 controls.minDistance = 0.1;
 controls.maxDistance = 10000;
 
-// 5. LIGHTING
+// 5. MODEL STATE
+const loader = new GLTFLoader();
+
+let brainModel = null;
+let brainstemModel = null;
+let activeModel = null;
+let selectedMesh = null;
+
+let brainstemData = {
+  region: 'Brainstem',
+  structures: []
+};
+
+// 6. GESTURE CONTROL SYSTEM
+let gestureMode = 'none';
+
+let currentHandX = 0;
+let currentHandY = 0;
+let currentPinchDistance = 0;
+
+let previousHandX = null;
+let previousHandY = null;
+let previousPinchDistance = null;
+
+let previousGestureMode = 'none';
+
+const gestureRotationSensitivity = 4;
+const gestureZoomSensitivity = 4;
+
+function resetGestureReferences() {
+  previousHandX = null;
+  previousHandY = null;
+  previousPinchDistance = null;
+}
+
+setHandGestureCallback((gesture) => {
+  if (!gesture || !gesture.mode) return;
+
+  const nextMode = gesture.mode;
+
+  if (nextMode !== previousGestureMode) {
+    resetGestureReferences();
+  }
+
+  previousGestureMode = nextMode;
+  gestureMode = nextMode;
+
+  if (typeof gesture.x === 'number') {
+    currentHandX = gesture.x;
+  }
+
+  if (typeof gesture.y === 'number') {
+    currentHandY = gesture.y;
+  }
+
+  if (typeof gesture.pinchDistance === 'number') {
+    currentPinchDistance = gesture.pinchDistance;
+  }
+
+  // Disable mouse interaction while actively using hand gestures.
+  controls.enabled =
+    gestureMode !== 'open' &&
+    gestureMode !== 'pinch';
+});
+
+// 7. UPDATE GESTURE CONTROLS
+function updateGestureControls() {
+  if (!activeModel) return;
+
+  // OPEN PALM = ROTATE
+  if (gestureMode === 'open') {
+
+    if (
+      previousHandX !== null &&
+      previousHandY !== null
+    ) {
+      const deltaX = currentHandX - previousHandX;
+      const deltaY = currentHandY - previousHandY;
+
+      const offset = camera.position.clone()
+        .sub(controls.target);
+
+      const spherical = new THREE.Spherical()
+        .setFromVector3(offset);
+
+      spherical.theta -=
+        deltaX * gestureRotationSensitivity;
+
+      spherical.phi -=
+        deltaY * gestureRotationSensitivity;
+
+      spherical.phi = THREE.MathUtils.clamp(
+        spherical.phi,
+        0.1,
+        Math.PI - 0.1
+      );
+
+      camera.position
+        .setFromSpherical(spherical)
+        .add(controls.target);
+    }
+
+    previousHandX = currentHandX;
+    previousHandY = currentHandY;
+    previousPinchDistance = null;
+  }
+
+  // PINCH = ZOOM IN / OUT
+  else if (gestureMode === 'pinch') {
+
+    if (previousPinchDistance !== null) {
+
+      const offset = camera.position.clone()
+        .sub(controls.target);
+
+      const spherical = new THREE.Spherical()
+        .setFromVector3(offset);
+
+      // Fingers closer = zoom in.
+      // Fingers farther apart = zoom out.
+      const zoomFactor = Math.exp(
+        (currentPinchDistance - previousPinchDistance) *
+        gestureZoomSensitivity
+      );
+
+      spherical.radius = THREE.MathUtils.clamp(
+        spherical.radius * zoomFactor,
+        controls.minDistance,
+        controls.maxDistance
+      );
+
+      camera.position
+        .setFromSpherical(spherical)
+        .add(controls.target);
+    }
+
+    previousPinchDistance = currentPinchDistance;
+
+    previousHandX = null;
+    previousHandY = null;
+  }
+
+  // FIST / NEUTRAL / NO HAND = PAUSE
+  else {
+    resetGestureReferences();
+  }
+}
+
+// 8. LIGHTING
 scene.add(new THREE.AmbientLight(0xffffff, 1.5));
 scene.add(new THREE.HemisphereLight(0xffffff, 0x596070, 1.2));
 
@@ -69,10 +219,7 @@ const backLight = new THREE.DirectionalLight(0xffffff, 1.5);
 backLight.position.set(0, -5, -8);
 scene.add(backLight);
 
-// =====================================================
-// 6. HTML ELEMENTS
-// =====================================================
-
+// 9. HTML ELEMENTS
 const infoName = document.getElementById('structure-name');
 const infoDescription = document.getElementById('structure-description');
 const infoRelation = document.getElementById('structure-relation');
@@ -93,12 +240,8 @@ showInfo(
   'Please wait.'
 );
 
-// =====================================================
-// 7. ANATOMICAL LABEL INTERFACE
-// =====================================================
-
+// 10. ANATOMICAL LABEL INTERFACE
 const labelOverlay = document.createElement('div');
-
 labelOverlay.id = 'neuropath-label-overlay';
 
 Object.assign(labelOverlay.style, {
@@ -187,7 +330,6 @@ labelStyle.textContent = `
 
 document.head.appendChild(labelStyle);
 
-// Label definitions
 const labelDefinitions = [
   { id: 'midbrain', name: 'Midbrain', side: 1 },
   { id: 'pons', name: 'Pons', side: 1 },
@@ -195,29 +337,9 @@ const labelDefinitions = [
 ];
 
 const anatomicalLabels = new Map();
-
 const projectedPosition = new THREE.Vector3();
 
-// =====================================================
-// 8. MODEL STATE
-// =====================================================
-
-const loader = new GLTFLoader();
-
-let brainModel = null;
-let brainstemModel = null;
-let activeModel = null;
-let selectedMesh = null;
-
-let brainstemData = {
-  region: 'Brainstem',
-  structures: []
-};
-
-// =====================================================
-// 9. MODEL WRAPPER
-// =====================================================
-
+// 11. MODEL WRAPPER
 function makeModelWrapper(model) {
   const wrapper = new THREE.Group();
   scene.add(wrapper);
@@ -225,10 +347,7 @@ function makeModelWrapper(model) {
   return wrapper;
 }
 
-// =====================================================
-// 10. LOAD BRAINSTEM INFORMATION
-// =====================================================
-
+// 12. LOAD BRAINSTEM INFORMATION
 async function loadBrainstemData() {
   try {
     const response = await fetch('/models/brainstem_data.json');
@@ -256,22 +375,16 @@ async function loadBrainstemData() {
   }
 }
 
-// =====================================================
-// 11. NORMALIZE MESH NAMES
-// =====================================================
-
+// 13. NORMALIZE MESH NAMES
 function normalizeName(value) {
   return String(value || '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 }
 
-// =====================================================
-// 12. FIND ANATOMICAL STRUCTURE
-// =====================================================
-
+// 14. FIND ANATOMICAL STRUCTURE
 const extraStructureInfo = {
-  cerebral_aqueduct: {
+  cerebralaqueduct: {
     id: 'cerebral_aqueduct',
     name: 'Cerebral Aqueduct',
     description:
@@ -290,10 +403,7 @@ function findStructure(meshName) {
   ) || extraStructureInfo[wanted] || null;
 }
 
-// =====================================================
-// 13. PREPARE MODEL
-// =====================================================
-
+// 15. PREPARE MODEL
 function prepareModel(model, label) {
   let meshCount = 0;
 
@@ -316,10 +426,7 @@ function prepareModel(model, label) {
   return meshCount;
 }
 
-// =====================================================
-// 14. CREATE ANATOMICAL LABELS
-// =====================================================
-
+// 16. CREATE ANATOMICAL LABELS
 function createAnatomicalLabels(root) {
 
   anatomicalLabels.forEach(item => {
@@ -360,23 +467,17 @@ function createAnatomicalLabels(root) {
       worldAnchor.clone()
     );
 
-    // Label
     const element = document.createElement('div');
     element.className = 'anatomical-label';
     element.textContent = definition.name;
-
     labelOverlay.appendChild(element);
 
-    // Leader line
     const line = document.createElement('div');
     line.className = 'anatomical-label-line';
-
     labelOverlay.appendChild(line);
 
-    // Anchor dot
     const dot = document.createElement('div');
     dot.className = 'anatomical-label-dot';
-
     labelOverlay.appendChild(dot);
 
     anatomicalLabels.set(definition.id, {
@@ -397,10 +498,7 @@ function createAnatomicalLabels(root) {
   console.log('Total labels:', anatomicalLabels.size);
 }
 
-// =====================================================
-// 15. CHECK ANCESTOR VISIBILITY
-// =====================================================
-
+// 17. CHECK ANCESTOR VISIBILITY
 function isEffectivelyVisible(object) {
   let current = object;
 
@@ -412,10 +510,7 @@ function isEffectivelyVisible(object) {
   return true;
 }
 
-// =====================================================
-// 16. HIDE LABEL ELEMENTS
-// =====================================================
-
+// 18. HIDE LABEL ELEMENTS
 function hideLabel(item) {
   item.visible = false;
   item.element.classList.remove('visible');
@@ -423,12 +518,8 @@ function hideLabel(item) {
   item.dot.classList.remove('visible');
 }
 
-// =====================================================
-// 17. UPDATE LEADER LINE
-// =====================================================
-
+// 19. UPDATE LEADER LINE
 function updateLeaderLine(item, startX, startY, endX, endY) {
-
   const dx = endX - startX;
   const dy = endY - startY;
 
@@ -441,12 +532,8 @@ function updateLeaderLine(item, startX, startY, endX, endY) {
   item.line.style.transform = `rotate(${angle}rad)`;
 }
 
-// =====================================================
-// 18. UPDATE ANATOMICAL LABEL POSITIONS
-// =====================================================
-
+// 20. UPDATE ANATOMICAL LABEL POSITIONS
 function updateAnatomicalLabels() {
-
   const rect = renderer.domElement.getBoundingClientRect();
 
   if (activeModel !== brainstemModel || !brainstemModel) {
@@ -464,9 +551,7 @@ function updateAnatomicalLabels() {
     }
 
     projectedPosition.copy(item.anchor);
-
     brainstemModel.wrapper.localToWorld(projectedPosition);
-
     projectedPosition.project(camera);
 
     if (
@@ -500,7 +585,6 @@ function updateAnatomicalLabels() {
     candidates.push(item);
   });
 
-  // Sort labels by their projected vertical position
   candidates.sort((a, b) => a.screenY - b.screenY);
 
   const minimumGap = 48;
@@ -509,7 +593,6 @@ function updateAnatomicalLabels() {
   const topLimit = rect.top + margin;
   const bottomLimit = rect.bottom - margin;
 
-  // Initial label positions
   candidates.forEach(item => {
     item.labelY = THREE.MathUtils.clamp(
       item.screenY,
@@ -518,9 +601,7 @@ function updateAnatomicalLabels() {
     );
   });
 
-  // Separate labels that are too close
   for (let i = 1; i < candidates.length; i++) {
-
     const previous = candidates[i - 1];
     const current = candidates[i];
 
@@ -529,21 +610,16 @@ function updateAnatomicalLabels() {
     }
   }
 
-  // Pull labels back inside the bottom boundary
   if (candidates.length) {
-
     const last = candidates[candidates.length - 1];
 
     if (last.labelY > bottomLimit) {
-
       const shift = last.labelY - bottomLimit;
 
       candidates.forEach(item => {
         item.labelY -= shift;
       });
-
     }
-
   }
 
   candidates.forEach(item => {
@@ -563,25 +639,18 @@ function updateAnatomicalLabels() {
     item.line.classList.add('visible');
     item.dot.classList.add('visible');
 
-    // Connect projected anatomical anchor to label
-    const labelHeight = 18;
-    const lineEndX = labelX;
-    const lineEndY = labelY;
-
     updateLeaderLine(
       item,
       item.screenX,
       item.screenY,
-      lineEndX,
-      lineEndY
+      labelX,
+      labelY
     );
 
     item.dot.style.left = `${item.screenX}px`;
     item.dot.style.top = `${item.screenY}px`;
-
   });
 
-  // Hide elements not included in current candidates
   anatomicalLabels.forEach(item => {
     if (!item.visible || !candidates.includes(item)) {
       hideLabel(item);
@@ -589,12 +658,8 @@ function updateAnatomicalLabels() {
   });
 }
 
-// =====================================================
-// 19. FRAME MODEL
-// =====================================================
-
+// 21. FRAME MODEL
 function frameModel(model) {
-
   model.wrapper.position.set(0, 0, 0);
   model.wrapper.scale.setScalar(1);
 
@@ -622,13 +687,11 @@ function frameModel(model) {
   const scale = 4 / largestDimension;
 
   model.wrapper.scale.setScalar(scale);
-
   model.wrapper.position.copy(center).multiplyScalar(-scale);
 
   model.wrapper.updateMatrixWorld(true);
 
   const fittedBounds = new THREE.Box3().setFromObject(model.root);
-
   const sphere = fittedBounds.getBoundingSphere(new THREE.Sphere());
 
   if (!Number.isFinite(sphere.radius) || sphere.radius <= 0) {
@@ -659,14 +722,12 @@ function frameModel(model) {
   controls.maxDistance = distance * 5;
 
   controls.update();
+
+  resetGestureReferences();
 }
 
-// =====================================================
-// 20. HIGHLIGHT SELECTED PART
-// =====================================================
-
+// 22. HIGHLIGHT SELECTED PART
 function clearHighlight() {
-
   if (!selectedMesh) return;
 
   selectedMesh.material =
@@ -676,7 +737,6 @@ function clearHighlight() {
 }
 
 function highlightMesh(mesh) {
-
   clearHighlight();
 
   selectedMesh = mesh;
@@ -684,7 +744,6 @@ function highlightMesh(mesh) {
   const original = mesh.userData.originalMaterial;
 
   function makeHighlighted(material) {
-
     const copy = material.clone();
 
     if (copy.emissive) {
@@ -702,12 +761,8 @@ function highlightMesh(mesh) {
   }
 }
 
-// =====================================================
-// 21. UPDATE MODEL BUTTONS
-// =====================================================
-
+// 23. UPDATE MODEL BUTTONS
 function updateModelButtons(which) {
-
   if (brainButton) {
     brainButton.classList.toggle('active', which === 'brain');
   }
@@ -717,12 +772,8 @@ function updateModelButtons(which) {
   }
 }
 
-// =====================================================
-// 22. SWITCH MODELS
-// =====================================================
-
+// 24. SWITCH MODELS
 function activateModel(which) {
-
   const next = which === 'brainstem'
     ? brainstemModel
     : brainModel;
@@ -742,9 +793,7 @@ function activateModel(which) {
   activeModel = next;
 
   try {
-
     frameModel(activeModel);
-
     updateModelButtons(which);
 
     showInfo(
@@ -754,13 +803,12 @@ function activateModel(which) {
 
       which === 'brainstem'
         ? 'Explore the midbrain, pons, medulla and cerebral aqueduct.'
-        : 'Your whole-brain model is ready. Explore it using your mouse.',
+        : 'Your whole-brain model is ready. Explore it using your mouse or hand gestures.',
 
-      'Drag to rotate, scroll to zoom, and click to inspect.'
+      'Drag to rotate, scroll to zoom, open your palm to rotate, and pinch to zoom.'
     );
 
   } catch (error) {
-
     console.error(error);
 
     showInfo(
@@ -771,24 +819,18 @@ function activateModel(which) {
   }
 }
 
-// =====================================================
-// 23. LOAD WHOLE BRAIN
-// =====================================================
-
+// 25. LOAD WHOLE BRAIN
 function loadBrainModel() {
-
   loader.load(
     '/models/brain-nih3d.glb',
 
     gltf => {
-
       const root = gltf.scene;
       const wrapper = makeModelWrapper(root);
 
       brainModel = { root, wrapper };
 
       if (prepareModel(root, 'Whole brain') === 0) {
-
         showInfo(
           'Whole Brain Error',
           'No mesh geometry was found.',
@@ -805,7 +847,6 @@ function loadBrainModel() {
     },
 
     xhr => {
-
       if (xhr.total) {
         console.log(
           'Whole brain loading:',
@@ -815,7 +856,6 @@ function loadBrainModel() {
     },
 
     error => {
-
       console.error('Whole brain loading failed:', error);
 
       showInfo(
@@ -827,17 +867,12 @@ function loadBrainModel() {
   );
 }
 
-// =====================================================
-// 24. LOAD BRAINSTEM
-// =====================================================
-
+// 26. LOAD BRAINSTEM
 function loadBrainstemModel() {
-
   loader.load(
     '/models/brainstem.glb',
 
     gltf => {
-
       const root = gltf.scene;
       const wrapper = makeModelWrapper(root);
 
@@ -846,7 +881,6 @@ function loadBrainstemModel() {
       const meshCount = prepareModel(root, 'Brainstem');
 
       if (meshCount === 0) {
-
         showInfo(
           'Brainstem Model Error',
           'No mesh geometry was found.',
@@ -875,7 +909,6 @@ function loadBrainstemModel() {
     },
 
     xhr => {
-
       if (xhr.total) {
         console.log(
           'Brainstem loading:',
@@ -885,7 +918,6 @@ function loadBrainstemModel() {
     },
 
     error => {
-
       console.error('Brainstem loading failed:', error);
 
       showInfo(
@@ -897,10 +929,7 @@ function loadBrainstemModel() {
   );
 }
 
-// =====================================================
-// 25. MODEL SWITCH BUTTON EVENTS
-// =====================================================
-
+// 27. MODEL SWITCH BUTTON EVENTS
 if (brainButton) {
   brainButton.addEventListener('click', () => {
     activateModel('brain');
@@ -915,17 +944,13 @@ if (brainstemButton) {
   brainstemButton.disabled = true;
 }
 
-// =====================================================
-// 26. RAYCASTER - CLICK TO INSPECT
-// =====================================================
-
+// 28. RAYCASTER - CLICK TO INSPECT
 const raycaster = new THREE.Raycaster();
 const mouse = new THREE.Vector2();
 
 let pointerStart = null;
 
 renderer.domElement.addEventListener('pointerdown', event => {
-
   if (event.button !== 0) return;
 
   pointerStart = {
@@ -935,7 +960,6 @@ renderer.domElement.addEventListener('pointerdown', event => {
 });
 
 renderer.domElement.addEventListener('pointerup', event => {
-
   if (!pointerStart || !activeModel) return;
 
   const movement = Math.hypot(
@@ -968,7 +992,6 @@ renderer.domElement.addEventListener('pointerup', event => {
   console.log('Selected mesh:', mesh.name);
 
   if (activeModel === brainModel) {
-
     clearHighlight();
 
     showInfo(
@@ -983,7 +1006,6 @@ renderer.domElement.addEventListener('pointerup', event => {
   const structure = findStructure(mesh.name);
 
   if (structure) {
-
     highlightMesh(mesh);
 
     showInfo(
@@ -993,7 +1015,6 @@ renderer.domElement.addEventListener('pointerup', event => {
     );
 
   } else {
-
     clearHighlight();
 
     showInfo(
@@ -1005,14 +1026,9 @@ renderer.domElement.addEventListener('pointerup', event => {
   }
 });
 
-// =====================================================
-// 27. RESET VIEW
-// =====================================================
-
+// 29. RESET VIEW
 if (resetButton) {
-
   resetButton.addEventListener('click', () => {
-
     clearHighlight();
 
     if (activeModel) {
@@ -1026,15 +1042,12 @@ if (resetButton) {
 
       'View reset. Select a structure to explore its anatomy.',
 
-      'Drag to rotate, scroll to zoom, and click to inspect.'
+      'Drag to rotate, scroll to zoom, and use hand gestures.'
     );
   });
 }
 
-// =====================================================
-// 28. ISOLATION CONTROLS
-// =====================================================
-
+// 30. ISOLATION CONTROLS
 const isolationStyle = document.createElement('style');
 
 isolationStyle.textContent = `
@@ -1095,7 +1108,6 @@ const isolationOptions = [
 ];
 
 isolationOptions.forEach(option => {
-
   const button = document.createElement('button');
 
   button.textContent = option.label;
@@ -1106,7 +1118,6 @@ isolationOptions.forEach(option => {
   }
 
   button.addEventListener('click', () => {
-
     if (!brainstemModel) return;
 
     if (activeModel !== brainstemModel) {
@@ -1118,22 +1129,20 @@ isolationOptions.forEach(option => {
     let found = false;
 
     brainstemModel.root.traverse(child => {
-
       if (!child.isMesh) return;
 
       const meshName = normalizeName(child.name);
 
       child.visible =
         option.value === 'all' ||
-        meshName === option.value;
+        meshName === normalizeName(option.value);
 
-      if (meshName === option.value) {
+      if (meshName === normalizeName(option.value)) {
         found = true;
       }
     });
 
     isolationPanel.querySelectorAll('button').forEach(item => {
-
       item.classList.toggle(
         'active',
         item.dataset.part === option.value
@@ -1141,7 +1150,6 @@ isolationOptions.forEach(option => {
     });
 
     if (option.value === 'all') {
-
       showInfo(
         'Complete Brainstem',
         'All brainstem structures are visible. Select any structure to inspect it.',
@@ -1149,11 +1157,9 @@ isolationOptions.forEach(option => {
       );
 
     } else {
-
       const structure = findStructure(option.value);
 
       if (found && structure) {
-
         showInfo(
           structure.name,
           structure.description,
@@ -1161,7 +1167,6 @@ isolationOptions.forEach(option => {
         );
 
       } else {
-
         showInfo(
           'Structure Not Found',
           'Could not find the requested mesh in the 3D model.',
@@ -1178,16 +1183,12 @@ isolationOptions.forEach(option => {
 
 document.body.appendChild(isolationPanel);
 
-// =====================================================
-// 29. ANIMATION
-// =====================================================
-
+// 31. ANIMATION
 function animate() {
-
   requestAnimationFrame(animate);
 
+  updateGestureControls();
   controls.update();
-
   updateAnatomicalLabels();
 
   renderer.render(scene, camera);
@@ -1195,14 +1196,9 @@ function animate() {
 
 animate();
 
-// =====================================================
-// 30. RESPONSIVE RESIZE
-// =====================================================
-
+// 32. RESPONSIVE RESIZE
 window.addEventListener('resize', () => {
-
   camera.aspect = window.innerWidth / window.innerHeight;
-
   camera.updateProjectionMatrix();
 
   renderer.setSize(
@@ -1213,24 +1209,18 @@ window.addEventListener('resize', () => {
   renderer.setPixelRatio(
     Math.min(window.devicePixelRatio, 2)
   );
-
 });
 
-// =====================================================
-// 31. INITIALIZE NEUROPATH
-// =====================================================
-
+// 33. INITIALIZE NEUROPATH
 async function initialize() {
-
-  console.log('Starting NeuroPath 3.1...');
+  console.log('Starting NeuroPath 3.3.2...');
 
   await loadBrainstemData();
 
   loadBrainModel();
-
   loadBrainstemModel();
 }
 
 initialize();
 
-console.log('NeuroPath 3.1 initialized.');
+console.log('NeuroPath 3.3.2 initialized.');
