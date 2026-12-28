@@ -6,23 +6,36 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-  <title>NeuroPath | 3D Brain Explorer</title>
+  <meta name="theme-color" content="#071426" />
+  <meta name="description" content="NeuroPath - Interactive 3D Neuroanatomy Learning Platform" />
+
+  <title>NeuroPath | 3D Neuroanatomy Explorer</title>
 
   <style>
     * {
       box-sizing: border-box;
     }
 
+    html,
     body {
+      width: 100%;
+      height: 100%;
       margin: 0;
       overflow: hidden;
       background: #171b24;
       font-family: Arial, sans-serif;
+      color: white;
+    }
+
+    body {
+      position: relative;
     }
 
     canvas {
       display: block;
     }
+
+    /* MODEL SWITCHER */
 
     #model-switcher {
       position: fixed;
@@ -35,6 +48,7 @@
       border: 1px solid #334155;
       border-radius: 12px;
       background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(10px);
     }
 
     #model-switcher button {
@@ -44,17 +58,25 @@
       background: #1e293b;
       color: #e2e8f0;
       cursor: pointer;
+      transition: background 0.2s ease;
+    }
+
+    #model-switcher button:hover:not(:disabled) {
+      background: #334155;
     }
 
     #model-switcher button.active {
       background: #2563eb;
       color: white;
+      border-color: #3b82f6;
     }
 
     #model-switcher button:disabled {
       opacity: 0.45;
       cursor: wait;
     }
+
+    /* INFORMATION PANEL */
 
     #info-panel {
       position: fixed;
@@ -64,21 +86,25 @@
       max-height: calc(100vh - 40px);
       overflow-y: auto;
       padding: 20px;
-      background: rgba(15, 23, 42, 0.96);
+      background: rgba(15, 23, 42, 0.97);
       color: white;
       border: 1px solid #334155;
       border-radius: 12px;
       z-index: 20;
+      scrollbar-width: thin;
+      scrollbar-color: #475569 #0f172a;
+      backdrop-filter: blur(10px);
     }
 
     #info-panel h2 {
       color: #60a5fa;
       margin-top: 0;
       font-size: 21px;
+      line-height: 1.4;
     }
 
     .info-section {
-      margin-top: 20px;
+      margin-top: 18px;
     }
 
     .info-section h3 {
@@ -87,11 +113,24 @@
       margin-bottom: 8px;
     }
 
-    .info-section p {
+    .info-section p,
+    .info-section li {
       color: #e2e8f0;
       font-size: 13px;
       line-height: 1.6;
+    }
+
+    .info-section p {
       margin: 0;
+    }
+
+    .info-section ul {
+      padding-left: 19px;
+      margin: 0;
+    }
+
+    .info-section li {
+      margin-bottom: 6px;
     }
 
     #reset-view {
@@ -104,6 +143,11 @@
       color: white;
       font-size: 14px;
       cursor: pointer;
+      transition: background 0.2s ease;
+    }
+
+    #reset-view:hover {
+      background: #1d4ed8;
     }
 
     /* ANATOMY LEGEND */
@@ -119,6 +163,7 @@
       border-radius: 12px;
       color: white;
       z-index: 20;
+      backdrop-filter: blur(10px);
     }
 
     #legend h3 {
@@ -168,10 +213,15 @@
       line-height: 1.5;
     }
 
+    /* MOBILE RESPONSIVENESS */
+
     @media (max-width: 600px) {
+
       #model-switcher {
         top: 10px;
         left: 10px;
+        gap: 5px;
+        padding: 6px;
       }
 
       #model-switcher button {
@@ -182,14 +232,43 @@
       #info-panel {
         top: 65px;
         right: 10px;
-        width: 230px;
+        width: min(270px, calc(100vw - 20px));
+        max-height: calc(100vh - 150px);
         padding: 14px;
+      }
+
+      #info-panel h2 {
+        font-size: 18px;
+      }
+
+      .info-section {
+        margin-top: 13px;
       }
 
       #legend {
         bottom: 10px;
         left: 10px;
         width: 180px;
+        padding: 12px;
+      }
+
+      #legend h3 {
+        font-size: 13px;
+      }
+
+      .legend-item {
+        font-size: 11px;
+        margin: 8px 0;
+      }
+    }
+
+    @media (max-width: 380px) {
+      #info-panel {
+        width: 235px;
+      }
+
+      #legend {
+        width: 155px;
       }
     }
   </style>
@@ -211,7 +290,7 @@
 
   </nav>
 
-  <!-- INFORMATION PANEL -->
+  <!-- ANATOMICAL INFORMATION PANEL -->
 
   <div id="info-panel">
 
@@ -221,7 +300,6 @@
 
     <div class="info-section">
       <h3>Description</h3>
-
       <p id="structure-description">
         Select a brain structure to explore its anatomy.
       </p>
@@ -229,9 +307,43 @@
 
     <div class="info-section">
       <h3>Spatial Relation</h3>
-
       <p id="structure-relation">
         Anatomical relationships will appear here.
+      </p>
+    </div>
+
+    <div class="info-section">
+      <h3>Functions</h3>
+      <ul id="structure-functions">
+        <li>Select a structure to explore its functions.</li>
+      </ul>
+    </div>
+
+    <div class="info-section">
+      <h3>Key Features</h3>
+      <ul id="structure-features">
+        <li>Structural details will appear here.</li>
+      </ul>
+    </div>
+
+    <div class="info-section">
+      <h3>Connections</h3>
+      <ul id="structure-connections">
+        <li>Anatomical connections will appear here.</li>
+      </ul>
+    </div>
+
+    <div class="info-section">
+      <h3>Clinical Relevance</h3>
+      <p id="structure-clinical">
+        Clinical information will appear here.
+      </p>
+    </div>
+
+    <div class="info-section">
+      <h3>Learning Tip</h3>
+      <p id="structure-learning-tip">
+        Learning tips will appear here.
       </p>
     </div>
 
@@ -268,11 +380,13 @@
     </div>
 
     <div class="legend-note">
-      Click a structure in the 3D model to explore its anatomy.
+      Select a structure in the 3D model to explore its anatomy.
       The selected structure will be highlighted.
     </div>
 
   </div>
+
+  <!-- MAIN APPLICATION -->
 
   <script type="module" src="/src/main.js"></script>
 

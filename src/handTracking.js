@@ -5,8 +5,8 @@ import {
 } from '@mediapipe/tasks-vision';
 
 // =====================================================
-// NEUROPATH 3.4.0
-// STABILIZED HAND TRACKING + INDEX POINTING
+// NEUROPATH 3.5.0
+// STABILIZED HAND TRACKING + IMPROVED UI POSITION
 // =====================================================
 
 let handLandmarker = null;
@@ -100,19 +100,30 @@ function createCameraPanel() {
   const style = document.createElement('style');
 
   style.textContent = `
+    /* =========================================
+       CAMERA PANEL - BOTTOM LEFT
+    ========================================= */
+
     #neuropath-camera-panel {
       position: fixed;
-      right: 20px;
+      left: 20px;
       bottom: 20px;
+      right: auto;
+
       width: 270px;
       padding: 12px;
-      z-index: 9999;
+
+      z-index: 25;
+
       background: rgba(8, 18, 38, 0.96);
       border: 1px solid #2878c8;
       border-radius: 12px;
+
       color: white;
       font-family: Arial, sans-serif;
+
       box-shadow: 0 8px 28px rgba(0,0,0,0.35);
+      box-sizing: border-box;
     }
 
     .np-camera-header {
@@ -120,9 +131,11 @@ function createCameraPanel() {
       justify-content: space-between;
       align-items: center;
       gap: 8px;
+
       font-size: 10px;
       font-weight: bold;
       letter-spacing: 0.7px;
+
       margin-bottom: 10px;
     }
 
@@ -135,8 +148,10 @@ function createCameraPanel() {
       position: relative;
       width: 100%;
       aspect-ratio: 4 / 3;
+
       overflow: hidden;
       border-radius: 8px;
+
       background: #101b2c;
     }
 
@@ -144,8 +159,10 @@ function createCameraPanel() {
     #np-hand-canvas {
       position: absolute;
       inset: 0;
+
       width: 100%;
       height: 100%;
+
       object-fit: cover;
       transform: scaleX(-1);
     }
@@ -157,11 +174,14 @@ function createCameraPanel() {
     #np-camera-placeholder {
       position: absolute;
       inset: 0;
+
       display: flex;
       align-items: center;
       justify-content: center;
+
       color: #9aacc5;
       font-size: 12px;
+
       pointer-events: none;
     }
 
@@ -173,11 +193,15 @@ function createCameraPanel() {
 
     .np-camera-controls button {
       flex: 1;
+
       padding: 8px 5px;
+
       border: none;
       border-radius: 6px;
+
       font-size: 11px;
       font-weight: bold;
+
       cursor: pointer;
     }
 
@@ -199,8 +223,10 @@ function createCameraPanel() {
     #np-active-gesture {
       margin-top: 9px;
       padding: 7px;
+
       background: rgba(40, 120, 200, 0.15);
       border-radius: 6px;
+
       color: #55e6a5;
       font-size: 11px;
       font-weight: bold;
@@ -209,15 +235,32 @@ function createCameraPanel() {
     .np-camera-footer {
       color: #9aacc5;
       font-size: 10px;
+
       margin-top: 9px;
       line-height: 1.5;
     }
 
+    /* =========================================
+       MOBILE POSITION
+    ========================================= */
+
     @media (max-width: 600px) {
       #neuropath-camera-panel {
         width: 220px;
-        right: 10px;
+
+        left: 10px;
+        right: auto;
         bottom: 10px;
+
+        padding: 9px;
+      }
+
+      .np-camera-header {
+        font-size: 9px;
+      }
+
+      .np-camera-footer {
+        font-size: 9px;
       }
     }
   `;
@@ -454,14 +497,10 @@ function classifyGesture(landmarks) {
 
   let mode = 'neutral';
 
-  // OPEN PALM = ROTATE
   if (extendedFingers >= 4) {
     mode = 'open';
     wasPinching = false;
-  }
-
-  // INDEX FINGER = POINT SELECT
-  else if (
+  } else if (
     indexExtended &&
     !middleExtended &&
     !ringExtended &&
@@ -469,10 +508,7 @@ function classifyGesture(landmarks) {
   ) {
     mode = 'point';
     wasPinching = false;
-  }
-
-  // PINCH = ZOOM
-  else {
+  } else {
     if (wasPinching) {
       wasPinching = pinchRatio < PINCH_EXIT_THRESHOLD;
     } else {
@@ -506,7 +542,6 @@ function classifyGesture(landmarks) {
     palmPoints.reduce((sum, point) => sum + point.y, 0) /
     palmPoints.length;
 
-  // Mirror X to match the mirrored camera preview.
   const indexX = 1 - landmarks[8].x;
   const indexY = landmarks[8].y;
 
@@ -702,7 +737,6 @@ function drawHandLandmarks(landmarks) {
     ctx.stroke();
   }
 
-  // Highlight index fingertip (landmark 8).
   const indexTip = landmarks[8];
 
   ctx.beginPath();
