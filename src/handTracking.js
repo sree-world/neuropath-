@@ -5,8 +5,8 @@ import {
 } from '@mediapipe/tasks-vision';
 
 // =====================================================
-// NEUROPATH 4.0.2
-// STABILIZED HAND TRACKING + PINCH DETECTION FIX
+// NEUROPATH 3.4.0
+// STABILIZED HAND TRACKING + INDEX POINTING
 // =====================================================
 
 let handLandmarker = null;
@@ -36,6 +36,8 @@ let stableMode = 'neutral';
 let smoothedX = null;
 let smoothedY = null;
 let smoothedPinchDistance = null;
+let smoothedIndexX = null;
+let smoothedIndexY = null;
 
 // =====================================================
 // CONFIGURATION
@@ -88,7 +90,8 @@ function createCameraPanel() {
     </div>
 
     <div class="np-camera-footer">
-      Open palm: Rotate | Pinch: Zoom | Fist: Pause
+      Open palm: Rotate | Pinch: Zoom<br>
+      Fist: Pause | Index finger: Point-Select
     </div>
   `;
 
@@ -207,7 +210,7 @@ function createCameraPanel() {
       color: #9aacc5;
       font-size: 10px;
       margin-top: 9px;
-      line-height: 1.4;
+      line-height: 1.5;
     }
 
     @media (max-width: 600px) {
@@ -247,6 +250,8 @@ function resetGestureState() {
   smoothedX = null;
   smoothedY = null;
   smoothedPinchDistance = null;
+  smoothedIndexX = null;
+  smoothedIndexY = null;
 }
 
 // =====================================================
@@ -415,7 +420,10 @@ function getFingerState(landmarks) {
   return {
     fingerStates,
     extendedFingers: fingerStates.filter(Boolean).length,
-    indexExtended: fingerStates[0]
+    indexExtended: fingerStates[0],
+    middleExtended: fingerStates[1],
+    ringExtended: fingerStates[2],
+    littleExtended: fingerStates[3]
   };
 }
 
@@ -425,16 +433,18 @@ function getFingerState(landmarks) {
 
 function classifyGesture(landmarks) {
   const {
-    extendedFingers
+    extendedFingers,
+    indexExtended,
+    middleExtended,
+    ringExtended,
+    littleExtended
   } = getFingerState(landmarks);
 
-  // Thumb tip and index fingertip distance
   const pinchDistance = distance(
     landmarks[4],
     landmarks[8]
   );
 
-  // Normalize using palm size
   const palmSize = Math.max(
     distance(landmarks[0], landmarks[9]),
     0.001
@@ -444,14 +454,24 @@ function classifyGesture(landmarks) {
 
   let mode = 'neutral';
 
-  // Open palm: four or more fingers extended
+  // OPEN PALM = ROTATE
   if (extendedFingers >= 4) {
     mode = 'open';
     wasPinching = false;
   }
 
-  // Pinch: thumb and index fingertips close together.
-  // The index finger does not have to be fully extended.
+  // INDEX FINGER = POINT SELECT
+  else if (
+    indexExtended &&
+    !middleExtended &&
+    !ringExtended &&
+    !littleExtended
+  ) {
+    mode = 'point';
+    wasPinching = false;
+  }
+
+  // PINCH = ZOOM
   else {
     if (wasPinching) {
       wasPinching = pinchRatio < PINCH_EXIT_THRESHOLD;
@@ -459,13 +479,11 @@ function classifyGesture(landmarks) {
       wasPinching = pinchRatio < PINCH_ENTER_THRESHOLD;
     }
 
-    // Avoid treating a closed fist as a pinch.
     if (wasPinching && extendedFingers >= 2) {
       mode = 'pinch';
     } else {
       wasPinching = false;
 
-      // Fist: very few fingers extended
       if (extendedFingers <= 1) {
         mode = 'fist';
       }
@@ -488,13 +506,19 @@ function classifyGesture(landmarks) {
     palmPoints.reduce((sum, point) => sum + point.y, 0) /
     palmPoints.length;
 
+  // Mirror X to match the mirrored camera preview.
+  const indexX = 1 - landmarks[8].x;
+  const indexY = landmarks[8].y;
+
   return {
     mode,
     x: 1 - palmX,
     y: palmY,
     pinchDistance,
     pinchRatio,
-    extendedFingers
+    extendedFingers,
+    indexX,
+    indexY
   };
 }
 
@@ -527,11 +551,23 @@ function smoothGesture(gesture) {
     gesture.pinchDistance
   );
 
+  smoothedIndexX = smoothValue(
+    smoothedIndexX,
+    gesture.indexX
+  );
+
+  smoothedIndexY = smoothValue(
+    smoothedIndexY,
+    gesture.indexY
+  );
+
   return {
     ...gesture,
     x: smoothedX,
     y: smoothedY,
-    pinchDistance: smoothedPinchDistance
+    pinchDistance: smoothedPinchDistance,
+    indexX: smoothedIndexX,
+    indexY: smoothedIndexY
   };
 }
 
@@ -665,6 +701,21 @@ function drawHandLandmarks(landmarks) {
 
     ctx.stroke();
   }
+
+  // Highlight index fingertip (landmark 8).
+  const indexTip = landmarks[8];
+
+  ctx.beginPath();
+  ctx.arc(
+    indexTip.x * canvas.width,
+    indexTip.y * canvas.height,
+    8,
+    0,
+    Math.PI * 2
+  );
+
+  ctx.fillStyle = '#55e6a5';
+  ctx.fill();
 
   for (const point of landmarks) {
     ctx.beginPath();
