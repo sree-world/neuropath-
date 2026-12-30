@@ -3,26 +3,22 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { setHandGestureCallback } from './handTracking.js';
+import { ANATOMY_MODULES } from './anatomy/anatomyRegistry.js';
 
 // =====================================================
-// NEUROPATH 3.6.0
-// SMART ANATOMICAL EXPLORER
+// NEUROPATH 4.1
+// SMART ANATOMICAL SELECTION
+// BLUE GLOW HIGHLIGHTING
 // WHOLE BRAIN + BRAINSTEM
-// GESTURE CONTROL + POINT SELECTION
-// IMPROVED ANATOMICAL MAPPING
-// IMPROVED HIGHLIGHTING + ISOLATION
+// HAND GESTURES + POINT SELECTION
 // =====================================================
 
 // =====================================================
-// 1. SCENE
+// 1. THREE.JS SCENE
 // =====================================================
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x171b24);
-
-// =====================================================
-// 2. CAMERA
-// =====================================================
 
 const camera = new THREE.PerspectiveCamera(
   45,
@@ -30,10 +26,6 @@ const camera = new THREE.PerspectiveCamera(
   0.01,
   10000
 );
-
-// =====================================================
-// 3. RENDERER
-// =====================================================
 
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
@@ -57,7 +49,7 @@ renderer.domElement.style.height = '100%';
 document.body.appendChild(renderer.domElement);
 
 // =====================================================
-// 4. ORBIT CONTROLS
+// 2. ORBIT CONTROLS
 // =====================================================
 
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -71,7 +63,7 @@ controls.minDistance = 0.1;
 controls.maxDistance = 10000;
 
 // =====================================================
-// 5. MODEL STATE
+// 3. MODEL STATE
 // =====================================================
 
 const loader = new GLTFLoader();
@@ -79,18 +71,74 @@ const loader = new GLTFLoader();
 let brainModel = null;
 let brainstemModel = null;
 let activeModel = null;
-let selectedMesh = null;
 
-let brainstemData = {
-  region: 'Brainstem',
-  version: '3.6.0',
-  structures: []
-};
+let selectedMesh = null;
+let highlightedMaterials = [];
 
 const selectableStructures = new Map();
 
+let brainstemData = {
+  region: 'Brainstem',
+  version: '4.1.0',
+  structures: []
+};
+
+const STRUCTURE_ALIASES = {
+  midbrain: [
+    'midbrain',
+    'mesencephalon'
+  ],
+
+  pons: [
+    'pons',
+    'pontine'
+  ],
+
+  medulla: [
+    'medulla',
+    'medullaoblongata'
+  ],
+
+  cerebral_aqueduct: [
+    'cerebralaqueduct',
+    'aqueduct',
+    'cerebralaqueductofmidbrain'
+  ],
+
+  superior_colliculi: [
+    'superiorcolliculi',
+    'superiorcolliculus'
+  ],
+
+  inferior_colliculi: [
+    'inferiorcolliculi',
+    'inferiorcolliculus'
+  ],
+
+  cerebral_peduncles: [
+    'cerebralpeduncles',
+    'cerebralpeduncle'
+  ],
+
+  pyramids: [
+    'pyramids',
+    'medullarypyramids'
+  ],
+
+  olive: [
+    'olive',
+    'olivarybody'
+  ]
+};
+
+function normalizeName(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
 // =====================================================
-// 6. GESTURE CONTROL STATE
+// 4. GESTURE STATE
 // =====================================================
 
 let gestureMode = 'none';
@@ -108,13 +156,19 @@ let previousGestureMode = 'none';
 const gestureRotationSensitivity = 4;
 const gestureZoomSensitivity = 4;
 
+function resetGestureReferences() {
+  previousHandX = null;
+  previousHandY = null;
+  previousPinchDistance = null;
+}
+
 // =====================================================
-// 7. POINT SELECTION STATE
+// 5. POINT SELECTION STATE
 // =====================================================
 
 let selectionMode = 'rotate';
 
-const SELECTION_DWELL_TIME = 600;
+const SELECTION_DWELL_TIME = 700;
 const GESTURE_POINT_TIMEOUT = 300;
 
 let gestureIndexX = null;
@@ -123,30 +177,14 @@ let lastGesturePointTime = 0;
 
 let dwellStartTime = null;
 let dwellCandidate = null;
-let dwellProgress = 0;
 
 let dwellIndicator = null;
 let dwellProgressBar = null;
 let selectionStatus = null;
 
-// =====================================================
-// 8. RESET GESTURE REFERENCES
-// =====================================================
-
-function resetGestureReferences() {
-  previousHandX = null;
-  previousHandY = null;
-  previousPinchDistance = null;
-}
-
-// =====================================================
-// 9. RESET DWELL SELECTION
-// =====================================================
-
 function resetDwellSelection() {
   dwellStartTime = null;
   dwellCandidate = null;
-  dwellProgress = 0;
 
   if (dwellProgressBar) {
     dwellProgressBar.style.width = '0%';
@@ -162,161 +200,7 @@ function resetDwellSelection() {
 }
 
 // =====================================================
-// 10. GESTURE CALLBACK
-// =====================================================
-
-setHandGestureCallback((gesture) => {
-  if (!gesture || !gesture.mode) return;
-
-  const nextMode = gesture.mode;
-
-  if (nextMode !== previousGestureMode) {
-    resetGestureReferences();
-  }
-
-  previousGestureMode = nextMode;
-  gestureMode = nextMode;
-
-  if (typeof gesture.x === 'number') {
-    currentHandX = gesture.x;
-  }
-
-  if (typeof gesture.y === 'number') {
-    currentHandY = gesture.y;
-  }
-
-  if (typeof gesture.pinchDistance === 'number') {
-    currentPinchDistance = gesture.pinchDistance;
-  }
-
-  if (typeof gesture.indexX === 'number') {
-    gestureIndexX = gesture.indexX;
-    lastGesturePointTime = performance.now();
-  }
-
-  if (typeof gesture.indexY === 'number') {
-    gestureIndexY = gesture.indexY;
-    lastGesturePointTime = performance.now();
-  }
-
-  if (selectionMode === 'rotate') {
-    controls.enabled =
-      gestureMode !== 'open' &&
-      gestureMode !== 'pinch';
-  } else {
-    controls.enabled = gestureMode !== 'point';
-  }
-
-  if (gestureMode !== 'point') {
-    resetDwellSelection();
-  }
-});
-
-// =====================================================
-// 11. UPDATE GESTURE CONTROLS
-// =====================================================
-
-function updateGestureControls() {
-  if (!activeModel) return;
-
-  if (selectionMode === 'rotate' && gestureMode === 'open') {
-
-    // OPEN PALM = ROTATE
-
-    if (
-      previousHandX !== null &&
-      previousHandY !== null
-    ) {
-      const deltaX = currentHandX - previousHandX;
-      const deltaY = currentHandY - previousHandY;
-
-      const offset = camera.position.clone()
-        .sub(controls.target);
-
-      const spherical = new THREE.Spherical()
-        .setFromVector3(offset);
-
-      spherical.theta -=
-        deltaX * gestureRotationSensitivity;
-
-      spherical.phi -=
-        deltaY * gestureRotationSensitivity;
-
-      spherical.phi = THREE.MathUtils.clamp(
-        spherical.phi,
-        0.1,
-        Math.PI - 0.1
-      );
-
-      camera.position
-        .setFromSpherical(spherical)
-        .add(controls.target);
-    }
-
-    previousHandX = currentHandX;
-    previousHandY = currentHandY;
-    previousPinchDistance = null;
-  }
-
-  else if (selectionMode === 'rotate' && gestureMode === 'pinch') {
-
-    // PINCH = ZOOM
-
-    if (previousPinchDistance !== null) {
-      const offset = camera.position.clone()
-        .sub(controls.target);
-
-      const spherical = new THREE.Spherical()
-        .setFromVector3(offset);
-
-      const zoomFactor = Math.exp(
-        (currentPinchDistance - previousPinchDistance) *
-        gestureZoomSensitivity
-      );
-
-      spherical.radius = THREE.MathUtils.clamp(
-        spherical.radius * zoomFactor,
-        controls.minDistance,
-        controls.maxDistance
-      );
-
-      camera.position
-        .setFromSpherical(spherical)
-        .add(controls.target);
-    }
-
-    previousPinchDistance = currentPinchDistance;
-
-    previousHandX = null;
-    previousHandY = null;
-  }
-
-  else {
-    resetGestureReferences();
-  }
-}
-
-// =====================================================
-// 12. LIGHTING
-// =====================================================
-
-scene.add(new THREE.AmbientLight(0xffffff, 1.5));
-scene.add(new THREE.HemisphereLight(0xffffff, 0x596070, 1.2));
-
-const mainLight = new THREE.DirectionalLight(0xffffff, 2.5);
-mainLight.position.set(5, 8, 10);
-scene.add(mainLight);
-
-const fillLight = new THREE.DirectionalLight(0xb5cfff, 1.5);
-fillLight.position.set(-7, 2, -5);
-scene.add(fillLight);
-
-const backLight = new THREE.DirectionalLight(0xffffff, 1.5);
-backLight.position.set(0, -5, -8);
-scene.add(backLight);
-
-// =====================================================
-// 13. HTML ELEMENTS
+// 6. HTML ELEMENTS
 // =====================================================
 
 const infoName = document.getElementById('structure-name');
@@ -333,8 +217,10 @@ const resetButton = document.getElementById('reset-view');
 const brainButton = document.getElementById('show-brain');
 const brainstemButton = document.getElementById('show-brainstem');
 
+const moduleList = document.getElementById('module-list');
+
 // =====================================================
-// 14. ANATOMICAL INFORMATION PANEL
+// 7. INFORMATION PANEL
 // =====================================================
 
 function updateInfoList(element, items, fallback) {
@@ -342,16 +228,14 @@ function updateInfoList(element, items, fallback) {
 
   element.replaceChildren();
 
-  const values = Array.isArray(items) ? items : [];
-
-  if (values.length === 0) {
+  if (!Array.isArray(items) || items.length === 0) {
     const li = document.createElement('li');
     li.textContent = fallback;
     element.appendChild(li);
     return;
   }
 
-  values.forEach(item => {
+  items.forEach(item => {
     const li = document.createElement('li');
     li.textContent = item;
     element.appendChild(li);
@@ -406,12 +290,244 @@ function showInfo(name, description, relation, structure = null) {
 
 showInfo(
   'NeuroPath Explorer',
-  'Loading the 3D brain models...',
+  'Loading the anatomical models...',
   'Please wait.'
 );
 
 // =====================================================
-// 15. ANATOMICAL LABEL INTERFACE
+// 8. MODULE NAVIGATION
+// =====================================================
+
+const MODULE_ICONS = {
+  whole_brain: '🧠',
+  brainstem: '🔬',
+  cerebrum: '🧩',
+  cerebellum: '⚙️',
+  diencephalon: '🔹',
+  limbic_system: '💡',
+  basal_ganglia: '🔗',
+  ventricular_system: '💧'
+};
+
+function updateModuleNavigation(activeModuleId) {
+  if (!moduleList) return;
+
+  moduleList.querySelectorAll('.module-button').forEach(button => {
+    button.classList.toggle(
+      'active',
+      button.dataset.moduleId === activeModuleId
+    );
+  });
+}
+
+function renderModuleNavigation() {
+  if (!moduleList) {
+    console.warn('Module navigation not found.');
+    return;
+  }
+
+  moduleList.replaceChildren();
+
+  Object.values(ANATOMY_MODULES).forEach(module => {
+    const button = document.createElement('button');
+
+    button.type = 'button';
+    button.className = 'module-button';
+    button.dataset.moduleId = module.id;
+
+    const icon = document.createElement('span');
+    icon.className = 'module-icon';
+    icon.textContent = MODULE_ICONS[module.id] || '🧠';
+
+    const details = document.createElement('span');
+    details.className = 'module-details';
+
+    const name = document.createElement('span');
+    name.className = 'module-name';
+    name.textContent = module.name;
+
+    const status = document.createElement('span');
+    status.className = 'module-status';
+
+    const available = module.status === 'available';
+
+    status.textContent = available
+      ? 'AVAILABLE'
+      : 'COMING SOON';
+
+    details.append(name, status);
+    button.append(icon, details);
+
+    button.disabled = !available;
+
+    if (available) {
+      button.addEventListener('click', () => {
+        if (module.id === 'whole_brain') {
+          activateModel('brain');
+        } else if (module.id === 'brainstem') {
+          activateModel('brainstem');
+        }
+      });
+    }
+
+    moduleList.appendChild(button);
+  });
+
+  updateModuleNavigation('whole_brain');
+
+  console.log('NeuroPath modules rendered:', Object.keys(ANATOMY_MODULES).length);
+}
+
+// =====================================================
+// 9. LOAD BRAINSTEM DATABASE
+// =====================================================
+
+async function loadBrainstemData() {
+  try {
+    const response = await fetch('/models/brainstem_data.json');
+
+    if (!response.ok) {
+      throw new Error('Could not load brainstem_data.json');
+    }
+
+    const data = await response.json();
+
+    if (!Array.isArray(data.structures)) {
+      throw new Error('Invalid anatomy database.');
+    }
+
+    brainstemData = data;
+
+    console.log('Brainstem data loaded successfully');
+    console.log('Anatomical records available:', data.structures.length);
+
+  } catch (error) {
+    console.error('Brainstem data error:', error);
+
+    showInfo(
+      'Anatomy Data Warning',
+      'The model can load, but anatomy descriptions are unavailable.',
+      error.message
+    );
+  }
+}
+
+// =====================================================
+// 10. ANATOMICAL STRUCTURE RECOGNITION
+// =====================================================
+
+function findStructure(meshName) {
+  const wanted = normalizeName(meshName);
+
+  if (!wanted) return null;
+
+  // Exact database ID or name match
+  const exact = brainstemData.structures.find(item => {
+    return (
+      normalizeName(item.id) === wanted ||
+      normalizeName(item.name) === wanted
+    );
+  });
+
+  if (exact) return exact;
+
+  // Alias recognition
+  for (const [key, aliases] of Object.entries(STRUCTURE_ALIASES)) {
+    const allNames = [key, ...aliases].map(normalizeName);
+
+    if (!allNames.includes(wanted)) continue;
+
+    const match = brainstemData.structures.find(item => {
+      const itemId = normalizeName(item.id);
+      const itemName = normalizeName(item.name);
+
+      return allNames.includes(itemId) ||
+        allNames.includes(itemName);
+    });
+
+    if (match) return match;
+  }
+
+  return null;
+}
+
+// =====================================================
+// 11. MODEL WRAPPER
+// =====================================================
+
+function makeModelWrapper(model) {
+  const wrapper = new THREE.Group();
+
+  scene.add(wrapper);
+  wrapper.add(model);
+
+  return wrapper;
+}
+
+// =====================================================
+// 12. PREPARE MODEL
+// =====================================================
+
+function prepareModel(model, label) {
+  let count = 0;
+
+  model.traverse(child => {
+    if (!child.isMesh) return;
+
+    count++;
+
+    child.visible = true;
+    child.frustumCulled = false;
+
+    child.castShadow = true;
+    child.receiveShadow = true;
+
+    // Keep a permanent reference to original materials.
+    if (!child.userData.originalMaterial) {
+      child.userData.originalMaterial = child.material;
+    }
+
+    console.log(label + ' mesh:', child.name);
+  });
+
+  console.log(label + ' total meshes:', count);
+
+  return count;
+}
+
+// =====================================================
+// 13. REGISTER SELECTABLE STRUCTURES
+// =====================================================
+
+function registerSelectableStructures(root) {
+  selectableStructures.clear();
+
+  root.traverse(child => {
+    if (!child.isMesh) return;
+
+    const structure = findStructure(child.name);
+
+    if (!structure) return;
+
+    const key = normalizeName(child.name);
+
+    selectableStructures.set(key, child);
+    child.userData.anatomicalStructure = structure;
+
+    console.log(
+      'Registered selectable structure:',
+      structure.name
+    );
+  });
+
+  console.log(
+    'Total selectable structures:',
+    selectableStructures.size
+  );
+}
+
+// =====================================================
+// 14. ANATOMICAL LABELS
 // =====================================================
 
 const labelOverlay = document.createElement('div');
@@ -437,33 +553,16 @@ labelStyle.textContent = `
     display: flex;
     align-items: center;
     padding: 8px 13px;
-    background: rgba(15, 23, 42, 0.96);
-    color: #ffffff;
+    background: rgba(15,23,42,.96);
+    color: white;
     border: 1px solid #60a5fa;
     border-radius: 8px;
-    font-family: Arial, sans-serif;
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.3px;
+    font: 600 13px Arial,sans-serif;
     white-space: nowrap;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.35);
-    pointer-events: none;
+    box-shadow: 0 4px 15px rgba(0,0,0,.35);
     transform: translateY(-50%);
     opacity: 0;
-    transition: opacity 0.12s ease;
-    z-index: 32;
-  }
-
-  .anatomical-label::before {
-    content: '';
-    position: absolute;
-    width: 7px;
-    height: 7px;
-    left: -4px;
-    top: 50%;
-    transform: translateY(-50%);
-    background: #60a5fa;
-    border-radius: 50%;
+    transition: opacity .12s ease;
   }
 
   .anatomical-label.visible {
@@ -476,12 +575,11 @@ labelStyle.textContent = `
     transform-origin: 0 50%;
     background: #60a5fa;
     opacity: 0;
-    z-index: 31;
     border-radius: 2px;
   }
 
   .anatomical-label-line.visible {
-    opacity: 0.9;
+    opacity: .9;
   }
 
   .anatomical-label-dot {
@@ -490,10 +588,9 @@ labelStyle.textContent = `
     height: 8px;
     border-radius: 50%;
     background: #93c5fd;
-    box-shadow: 0 0 8px rgba(96,165,250,0.9);
-    transform: translate(-50%, -50%);
+    box-shadow: 0 0 8px #60a5fa;
+    transform: translate(-50%,-50%);
     opacity: 0;
-    z-index: 33;
   }
 
   .anatomical-label-dot.visible {
@@ -507,226 +604,11 @@ const labelDefinitions = [
   { id: 'midbrain', name: 'Midbrain' },
   { id: 'pons', name: 'Pons' },
   { id: 'medulla', name: 'Medulla' },
-  { id: 'cerebralaqueduct', name: 'Cerebral Aqueduct' }
+  { id: 'cerebral_aqueduct', name: 'Cerebral Aqueduct' }
 ];
 
 const anatomicalLabels = new Map();
 const projectedPosition = new THREE.Vector3();
-
-// =====================================================
-// 16. MODEL WRAPPER
-// =====================================================
-
-function makeModelWrapper(model) {
-  const wrapper = new THREE.Group();
-  scene.add(wrapper);
-  wrapper.add(model);
-  return wrapper;
-}
-
-// =====================================================
-// 17. LOAD BRAINSTEM INFORMATION
-// =====================================================
-
-async function loadBrainstemData() {
-  try {
-    const response = await fetch('/models/brainstem_data.json');
-
-    if (!response.ok) {
-      throw new Error('Could not load brainstem_data.json');
-    }
-
-    const data = await response.json();
-
-    if (!Array.isArray(data.structures)) {
-      throw new Error('Invalid brainstem data format');
-    }
-
-    brainstemData = data;
-
-    console.log('Brainstem data loaded successfully');
-    console.log(
-      'Anatomical records available:',
-      brainstemData.structures.length
-    );
-
-  } catch (error) {
-    console.error('Brainstem data error:', error);
-
-    showInfo(
-      'Anatomy Data Warning',
-      'The model can load, but anatomy descriptions are unavailable.',
-      error.message
-    );
-  }
-}
-
-// =====================================================
-// 18. NORMALIZE NAMES
-// =====================================================
-
-function normalizeName(value) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-}
-
-// =====================================================
-// 19. ANATOMICAL NAME ALIASES
-// =====================================================
-
-const structureAliases = {
-  midbrain: [
-    'mesencephalon',
-    'midbrain'
-  ],
-
-  pons: [
-    'pons',
-    'pontine'
-  ],
-
-  medulla: [
-    'medulla',
-    'medullaoblongata'
-  ],
-
-  cerebralaqueduct: [
-    'cerebralaqueduct',
-    'aqueduct',
-    'cerebralaqueductofmidbrain'
-  ],
-
-  superiorcolliculi: [
-    'superiorcolliculi',
-    'superiorcolliculus'
-  ],
-
-  inferiorcolliculi: [
-    'inferiorcolliculi',
-    'inferiorcolliculus'
-  ],
-
-  cerebralpeduncles: [
-    'cerebralpeduncles',
-    'cerebralpeduncle'
-  ],
-
-  pyramids: [
-    'pyramids',
-    'medullarypyramids'
-  ],
-
-  olive: [
-    'olive',
-    'olivarybody'
-  ]
-};
-
-function findStructure(meshName) {
-  const wanted = normalizeName(meshName);
-
-  if (!wanted) return null;
-
-  // Exact ID or name match.
-  const exactMatch = brainstemData.structures.find(item => {
-    return (
-      normalizeName(item.id) === wanted ||
-      normalizeName(item.name) === wanted
-    );
-  });
-
-  if (exactMatch) return exactMatch;
-
-  // Alias match.
-  for (const [key, aliases] of Object.entries(structureAliases)) {
-    if (
-      normalizeName(key) === wanted ||
-      aliases.some(alias => normalizeName(alias) === wanted)
-    ) {
-      return brainstemData.structures.find(item => {
-        const itemId = normalizeName(item.id);
-        const itemName = normalizeName(item.name);
-
-        return (
-          itemId === normalizeName(key) ||
-          aliases.some(alias =>
-            itemId === normalizeName(alias) ||
-            itemName === normalizeName(alias)
-          )
-        );
-      }) || null;
-    }
-  }
-
-  return null;
-}
-
-// =====================================================
-// 20. PREPARE MODEL
-// =====================================================
-
-function prepareModel(model, label) {
-  let meshCount = 0;
-
-  model.traverse(child => {
-    if (!child.isMesh) return;
-
-    meshCount++;
-
-    child.visible = true;
-    child.frustumCulled = false;
-
-    if (!child.userData.originalMaterial) {
-      child.userData.originalMaterial = child.material;
-    }
-
-    child.castShadow = true;
-    child.receiveShadow = true;
-
-    console.log(label + ' mesh:', child.name);
-  });
-
-  console.log(label + ' total meshes:', meshCount);
-
-  return meshCount;
-}
-
-// =====================================================
-// 21. REGISTER SELECTABLE STRUCTURES
-// =====================================================
-
-function registerSelectableStructures(root) {
-  selectableStructures.clear();
-
-  root.traverse(child => {
-    if (!child.isMesh) return;
-
-    const structure = findStructure(child.name);
-
-    if (structure) {
-      const meshName = normalizeName(child.name);
-
-      selectableStructures.set(meshName, child);
-
-      child.userData.anatomicalStructure = structure;
-
-      console.log(
-        'Registered selectable structure:',
-        structure.name || child.name
-      );
-    }
-  });
-
-  console.log(
-    'Total selectable structures:',
-    selectableStructures.size
-  );
-}
-
-// =====================================================
-// 22. CREATE ANATOMICAL LABELS
-// =====================================================
 
 function createAnatomicalLabels(root) {
   anatomicalLabels.forEach(item => {
@@ -748,7 +630,10 @@ function createAnatomicalLabels(root) {
     root.traverse(child => {
       if (!child.isMesh || targetMesh) return;
 
-      if (normalizeName(child.name) === definition.id) {
+      if (
+        normalizeName(child.name) ===
+        normalizeName(definition.id)
+      ) {
         targetMesh = child;
       }
     });
@@ -771,15 +656,14 @@ function createAnatomicalLabels(root) {
     const element = document.createElement('div');
     element.className = 'anatomical-label';
     element.textContent = definition.name;
-    labelOverlay.appendChild(element);
 
     const line = document.createElement('div');
     line.className = 'anatomical-label-line';
-    labelOverlay.appendChild(line);
 
     const dot = document.createElement('div');
     dot.className = 'anatomical-label-dot';
-    labelOverlay.appendChild(dot);
+
+    labelOverlay.append(element, line, dot);
 
     anatomicalLabels.set(definition.id, {
       element,
@@ -789,7 +673,7 @@ function createAnatomicalLabels(root) {
       anchor: localAnchor,
       screenX: 0,
       screenY: 0,
-      visible: false
+      labelY: 0
     });
 
     console.log('Created smart label:', definition.name);
@@ -799,7 +683,7 @@ function createAnatomicalLabels(root) {
 }
 
 // =====================================================
-// 23. CHECK ANCESTOR VISIBILITY
+// 15. LABEL VISIBILITY
 // =====================================================
 
 function isEffectivelyVisible(object) {
@@ -813,46 +697,30 @@ function isEffectivelyVisible(object) {
   return true;
 }
 
-// =====================================================
-// 24. HIDE LABEL ELEMENTS
-// =====================================================
-
 function hideLabel(item) {
-  item.visible = false;
   item.element.classList.remove('visible');
   item.line.classList.remove('visible');
   item.dot.classList.remove('visible');
 }
 
-// =====================================================
-// 25. UPDATE LEADER LINE
-// =====================================================
+function updateLeaderLine(item, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
 
-function updateLeaderLine(item, startX, startY, endX, endY) {
-  const dx = endX - startX;
-  const dy = endY - startY;
-
-  const length = Math.hypot(dx, dy);
-  const angle = Math.atan2(dy, dx);
-
-  item.line.style.left = `${startX}px`;
-  item.line.style.top = `${startY}px`;
-  item.line.style.width = `${length}px`;
-  item.line.style.transform = `rotate(${angle}rad)`;
+  item.line.style.left = `${x1}px`;
+  item.line.style.top = `${y1}px`;
+  item.line.style.width = `${Math.hypot(dx, dy)}px`;
+  item.line.style.transform =
+    `rotate(${Math.atan2(dy, dx)}rad)`;
 }
 
-// =====================================================
-// 26. UPDATE ANATOMICAL LABEL POSITIONS
-// =====================================================
-
 function updateAnatomicalLabels() {
-  const rect = renderer.domElement.getBoundingClientRect();
-
-  if (activeModel !== brainstemModel || !brainstemModel) {
+  if (!brainstemModel || activeModel !== brainstemModel) {
     anatomicalLabels.forEach(hideLabel);
     return;
   }
 
+  const rect = renderer.domElement.getBoundingClientRect();
   const candidates = [];
 
   anatomicalLabels.forEach(item => {
@@ -862,6 +730,7 @@ function updateAnatomicalLabels() {
     }
 
     projectedPosition.copy(item.anchor);
+
     brainstemModel.wrapper.localToWorld(projectedPosition);
     projectedPosition.project(camera);
 
@@ -874,10 +743,10 @@ function updateAnatomicalLabels() {
     }
 
     const x = rect.left +
-      (projectedPosition.x * 0.5 + 0.5) * rect.width;
+      (projectedPosition.x * .5 + .5) * rect.width;
 
     const y = rect.top +
-      (-projectedPosition.y * 0.5 + 0.5) * rect.height;
+      (-projectedPosition.y * .5 + .5) * rect.height;
 
     if (
       x < rect.left + 5 ||
@@ -891,44 +760,42 @@ function updateAnatomicalLabels() {
 
     item.screenX = x;
     item.screenY = y;
-    item.visible = true;
+    item.labelY = y;
 
     candidates.push(item);
   });
 
   candidates.sort((a, b) => a.screenY - b.screenY);
 
-  const minimumGap = 48;
-  const margin = 35;
-
-  const topLimit = rect.top + margin;
-  const bottomLimit = rect.bottom - margin;
+  const gap = 48;
+  const top = rect.top + 35;
+  const bottom = rect.bottom - 35;
 
   candidates.forEach(item => {
     item.labelY = THREE.MathUtils.clamp(
-      item.screenY,
-      topLimit,
-      bottomLimit
+      item.labelY,
+      top,
+      bottom
     );
   });
 
   for (let i = 1; i < candidates.length; i++) {
-    const previous = candidates[i - 1];
-    const current = candidates[i];
-
-    if (current.labelY - previous.labelY < minimumGap) {
-      current.labelY = previous.labelY + minimumGap;
+    if (
+      candidates[i].labelY -
+      candidates[i - 1].labelY < gap
+    ) {
+      candidates[i].labelY =
+        candidates[i - 1].labelY + gap;
     }
   }
 
   if (candidates.length) {
-    const last = candidates[candidates.length - 1];
+    const overflow =
+      candidates[candidates.length - 1].labelY - bottom;
 
-    if (last.labelY > bottomLimit) {
-      const shift = last.labelY - bottomLimit;
-
+    if (overflow > 0) {
       candidates.forEach(item => {
-        item.labelY -= shift;
+        item.labelY -= overflow;
       });
     }
   }
@@ -940,10 +807,8 @@ function updateAnatomicalLabels() {
       Math.max(rect.left + 20, rect.right - 145)
     );
 
-    const labelY = item.labelY;
-
     item.element.style.left = `${labelX}px`;
-    item.element.style.top = `${labelY}px`;
+    item.element.style.top = `${item.labelY}px`;
 
     item.element.classList.add('visible');
     item.line.classList.add('visible');
@@ -954,22 +819,16 @@ function updateAnatomicalLabels() {
       item.screenX,
       item.screenY,
       labelX,
-      labelY
+      item.labelY
     );
 
     item.dot.style.left = `${item.screenX}px`;
     item.dot.style.top = `${item.screenY}px`;
   });
-
-  anatomicalLabels.forEach(item => {
-    if (!item.visible || !candidates.includes(item)) {
-      hideLabel(item);
-    }
-  });
 }
 
 // =====================================================
-// 27. FRAME MODEL
+// 16. FRAME MODEL
 // =====================================================
 
 function frameModel(model) {
@@ -987,17 +846,13 @@ function frameModel(model) {
   const size = bounds.getSize(new THREE.Vector3());
   const center = bounds.getCenter(new THREE.Vector3());
 
-  const largestDimension = Math.max(
-    size.x,
-    size.y,
-    size.z
-  );
+  const largest = Math.max(size.x, size.y, size.z);
 
-  if (!Number.isFinite(largestDimension) || largestDimension <= 0) {
+  if (!Number.isFinite(largest) || largest <= 0) {
     throw new Error('Invalid model dimensions.');
   }
 
-  const scale = 4 / largestDimension;
+  const scale = 4 / largest;
 
   model.wrapper.scale.setScalar(scale);
   model.wrapper.position.copy(center).multiplyScalar(-scale);
@@ -1026,12 +881,12 @@ function frameModel(model) {
 
   camera.position.set(0, 0, distance);
 
-  camera.near = Math.max(0.001, distance / 100);
+  camera.near = Math.max(.001, distance / 100);
   camera.far = Math.max(1000, distance * 100);
 
   camera.updateProjectionMatrix();
 
-  controls.minDistance = Math.max(0.01, sphere.radius * 0.1);
+  controls.minDistance = Math.max(.01, sphere.radius * .1);
   controls.maxDistance = distance * 5;
 
   controls.update();
@@ -1041,7 +896,7 @@ function frameModel(model) {
 }
 
 // =====================================================
-// 28. HIGHLIGHT MANAGEMENT
+// 17. BLUE GLOW HIGHLIGHT SYSTEM
 // =====================================================
 
 function disposeHighlightMaterial(material) {
@@ -1057,51 +912,67 @@ function disposeHighlightMaterial(material) {
 function clearHighlight() {
   if (!selectedMesh) return;
 
-  const highlightedMaterial = selectedMesh.material;
-
+  // Restore the exact original material.
   selectedMesh.material =
     selectedMesh.userData.originalMaterial;
 
-  disposeHighlightMaterial(highlightedMaterial);
+  // Dispose only the temporary highlight materials.
+  highlightedMaterials.forEach(material => {
+    material.dispose();
+  });
 
+  highlightedMaterials = [];
   selectedMesh = null;
 }
 
-function highlightMesh(mesh) {
-  clearHighlight();
+function createGlowMaterial(original) {
+  const highlighted = original.clone();
 
+  // Blue emissive illumination.
+  if ('emissive' in highlighted) {
+    highlighted.emissive.set(0x1769ff);
+    highlighted.emissiveIntensity = 1.35;
+  }
+
+  // Preserve the original base colour and texture.
+  highlighted.needsUpdate = true;
+
+  highlightedMaterials.push(highlighted);
+
+  return highlighted;
+}
+
+function highlightMesh(mesh) {
   if (!mesh || !mesh.isMesh) return;
 
-  selectedMesh = mesh;
+  if (selectedMesh === mesh) return;
+
+  clearHighlight();
 
   const original = mesh.userData.originalMaterial;
 
-  if (!original) return;
-
-  function makeHighlighted(material) {
-    const copy = material.clone();
-
-    if (copy.emissive) {
-      copy.emissive.set(0x2455aa);
-      copy.emissiveIntensity = 0.7;
-    }
-
-    return copy;
+  if (!original) {
+    console.warn('Original material not found:', mesh.name);
+    return;
   }
+
+  selectedMesh = mesh;
 
   if (Array.isArray(original)) {
-    mesh.material = original.map(makeHighlighted);
+    mesh.material = original.map(createGlowMaterial);
   } else {
-    mesh.material = makeHighlighted(original);
+    mesh.material = createGlowMaterial(original);
   }
+
+  console.log('Blue glow applied:', mesh.name);
 }
 
 // =====================================================
-// 29. SELECT ANATOMICAL MESH
+// 18. ANATOMICAL SELECTION
 // =====================================================
 
 function selectAnatomicalMesh(mesh) {
-  if (!mesh) return;
+  if (!mesh || !mesh.isMesh) return;
 
   const structure =
     mesh.userData.anatomicalStructure ||
@@ -1113,12 +984,11 @@ function selectAnatomicalMesh(mesh) {
     showInfo(
       'Unmapped 3D Structure',
       'Selected mesh: ' + mesh.name +
-      '. Its anatomical information is not currently mapped in the database.',
-      'This mesh may require a separate anatomical record.'
+      '. Anatomical information is not currently mapped.',
+      'This mesh requires an anatomical database record.'
     );
 
-    console.log('Unmapped mesh selected:', mesh.name);
-
+    console.warn('Unmapped mesh:', mesh.name);
     return;
   }
 
@@ -1133,6 +1003,11 @@ function selectAnatomicalMesh(mesh) {
     structure
   );
 
+  if (selectionStatus) {
+    selectionStatus.textContent =
+      'Selected: ' + (structure.name || structure.id);
+  }
+
   console.log(
     'Anatomical structure selected:',
     structure.name
@@ -1140,7 +1015,7 @@ function selectAnatomicalMesh(mesh) {
 }
 
 // =====================================================
-// 30. UPDATE MODEL BUTTONS
+// 19. MODEL BUTTONS
 // =====================================================
 
 function updateModelButtons(which) {
@@ -1154,7 +1029,7 @@ function updateModelButtons(which) {
 }
 
 // =====================================================
-// 31. SWITCH MODELS
+// 20. MODEL ACTIVATION
 // =====================================================
 
 function activateModel(which) {
@@ -1162,7 +1037,14 @@ function activateModel(which) {
     ? brainstemModel
     : brainModel;
 
-  if (!next) return;
+  if (!next) {
+    showInfo(
+      'Model Not Ready',
+      'This anatomy model has not finished loading.',
+      'Please wait and try again.'
+    );
+    return;
+  }
 
   clearHighlight();
   resetDwellSelection();
@@ -1178,8 +1060,17 @@ function activateModel(which) {
   activeModel = next;
 
   try {
+    // Restore all structures when changing models.
+    if (which === 'brainstem') {
+      restoreAllBrainstemMeshes();
+    }
+
     frameModel(activeModel);
     updateModelButtons(which);
+
+    updateModuleNavigation(
+      which === 'brainstem' ? 'brainstem' : 'whole_brain'
+    );
 
     showInfo(
       which === 'brainstem'
@@ -1188,9 +1079,9 @@ function activateModel(which) {
 
       which === 'brainstem'
         ? 'Explore the midbrain, pons, medulla and cerebral aqueduct.'
-        : 'Your whole-brain model is ready. Explore it using your mouse or hand gestures.',
+        : 'Your whole-brain model is ready.',
 
-      'Drag to rotate, scroll to zoom, open your palm to rotate, and pinch to zoom.'
+      'Drag to rotate, scroll to zoom, open palm to rotate and pinch to zoom.'
     );
 
   } catch (error) {
@@ -1199,13 +1090,13 @@ function activateModel(which) {
     showInfo(
       'Model View Error',
       error.message,
-      'Check the model file and try again.'
+      'Check the model file.'
     );
   }
 }
 
 // =====================================================
-// 32. LOAD WHOLE BRAIN
+// 21. LOAD WHOLE BRAIN
 // =====================================================
 
 function loadBrainModel() {
@@ -1224,7 +1115,6 @@ function loadBrainModel() {
           'No mesh geometry was found.',
           'Check brain-nih3d.glb.'
         );
-
         return;
       }
 
@@ -1256,7 +1146,7 @@ function loadBrainModel() {
 }
 
 // =====================================================
-// 33. LOAD BRAINSTEM
+// 22. LOAD BRAINSTEM
 // =====================================================
 
 function loadBrainstemModel() {
@@ -1269,15 +1159,14 @@ function loadBrainstemModel() {
 
       brainstemModel = { root, wrapper };
 
-      const meshCount = prepareModel(root, 'Brainstem');
+      const count = prepareModel(root, 'Brainstem');
 
-      if (meshCount === 0) {
+      if (count === 0) {
         showInfo(
           'Brainstem Model Error',
           'No mesh geometry was found.',
           'Check brainstem.glb.'
         );
-
         return;
       }
 
@@ -1292,12 +1181,6 @@ function loadBrainstemModel() {
 
       console.log('Brainstem loaded successfully');
       console.log('Available labels:', [...anatomicalLabels.keys()]);
-
-      showInfo(
-        'NeuroPath Explorer',
-        'Both 3D models are loaded.',
-        'Use the Whole Brain and Brainstem buttons to switch views.'
-      );
     },
 
     xhr => {
@@ -1322,7 +1205,7 @@ function loadBrainstemModel() {
 }
 
 // =====================================================
-// 34. MODEL SWITCH BUTTON EVENTS
+// 23. MODEL SWITCH EVENTS
 // =====================================================
 
 if (brainButton) {
@@ -1340,7 +1223,7 @@ if (brainstemButton) {
 }
 
 // =====================================================
-// 35. RAYCASTER
+// 24. RAYCASTER
 // =====================================================
 
 const raycaster = new THREE.Raycaster();
@@ -1349,8 +1232,12 @@ const pointNDC = new THREE.Vector2();
 
 let pointerStart = null;
 
+raycaster.params.Mesh = {
+  threshold: 0
+};
+
 // =====================================================
-// 36. MOUSE SELECTION
+// 25. MOUSE SELECTION
 // =====================================================
 
 renderer.domElement.addEventListener('pointerdown', event => {
@@ -1372,34 +1259,36 @@ renderer.domElement.addEventListener('pointerup', event => {
 
   pointerStart = null;
 
+  // Avoid selecting after camera dragging.
   if (movement > 5) return;
 
   const rect = renderer.domElement.getBoundingClientRect();
 
   if (!rect.width || !rect.height) return;
 
-  mouse.x =
-    ((event.clientX - rect.left) / rect.width) * 2 - 1;
-
-  mouse.y =
-    -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  mouse.set(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    -((event.clientY - rect.top) / rect.height) * 2 + 1
+  );
 
   raycaster.setFromCamera(mouse, camera);
 
   const hits = raycaster.intersectObject(activeModel.root, true);
 
-  if (!hits.length) return;
+  if (!hits.length) {
+    return;
+  }
 
   const mesh = hits[0].object;
 
-  console.log('Selected mesh:', mesh.name);
+  console.log('Mouse selected mesh:', mesh.name);
 
   if (activeModel === brainModel) {
     clearHighlight();
 
     showInfo(
       'Whole Brain',
-      'You selected the whole-brain model. Its current GLB is a combined mesh, so its internal anatomical regions cannot yet be selected separately.',
+      'You selected the whole-brain model. Its current GLB is a combined mesh, so internal regions cannot yet be selected separately.',
       'Switch to Brainstem to select individual structures.'
     );
 
@@ -1410,7 +1299,7 @@ renderer.domElement.addEventListener('pointerup', event => {
 });
 
 // =====================================================
-// 37. POINT-SELECTION INTERFACE
+// 26. POINT-SELECTION INTERFACE
 // =====================================================
 
 const selectionStyle = document.createElement('style');
@@ -1418,31 +1307,27 @@ const selectionStyle = document.createElement('style');
 selectionStyle.textContent = `
   #np-selection-mode {
     position: fixed;
-    top: 105px;
-    left: 20px;
-
+    top: 20px;
+    right: 20px;
     display: flex;
     flex-direction: column;
     gap: 9px;
     padding: 12px;
     min-width: 190px;
-
-    background: rgba(15, 23, 42, 0.96);
+    background: rgba(15,23,42,.96);
     border: 1px solid #334155;
     border-radius: 12px;
-
-    color: #fff;
-    font-family: Arial, sans-serif;
-
+    color: white;
+    font-family: Arial,sans-serif;
     z-index: 50;
-    box-shadow: 0 5px 20px rgba(0,0,0,0.3);
+    box-shadow: 0 5px 20px rgba(0,0,0,.3);
   }
 
   #np-selection-mode .np-heading {
     font-size: 12px;
     font-weight: 700;
     color: #93c5fd;
-    letter-spacing: 0.8px;
+    letter-spacing: .8px;
   }
 
   #np-selection-mode .np-mode-buttons {
@@ -1453,13 +1338,10 @@ selectionStyle.textContent = `
   #np-selection-mode button {
     flex: 1;
     padding: 9px 10px;
-
     border: 1px solid #475569;
     border-radius: 7px;
-
     background: #1e293b;
     color: white;
-
     font-size: 11px;
     cursor: pointer;
   }
@@ -1471,8 +1353,7 @@ selectionStyle.textContent = `
 
   #np-dwell-indicator {
     opacity: 0;
-    transition: opacity 0.15s ease;
-
+    transition: opacity .15s ease;
     display: flex;
     flex-direction: column;
     gap: 7px;
@@ -1486,7 +1367,6 @@ selectionStyle.textContent = `
   #np-progress-track {
     width: 100%;
     height: 5px;
-
     background: #334155;
     border-radius: 10px;
     overflow: hidden;
@@ -1495,17 +1375,16 @@ selectionStyle.textContent = `
   #np-progress-bar {
     width: 0%;
     height: 100%;
-
     background: #60a5fa;
     border-radius: 10px;
-    transition: width 0.05s linear;
+    transition: width .05s linear;
   }
 
-  @media (max-width: 600px) {
+  @media(max-width:600px) {
     #np-selection-mode {
-      top: 85px;
-      left: 10px;
-
+      top: auto;
+      right: 10px;
+      bottom: 100px;
       min-width: 165px;
       padding: 9px;
     }
@@ -1536,8 +1415,7 @@ rotateModeButton.classList.add('active');
 const pointModeButton = document.createElement('button');
 pointModeButton.textContent = 'Point-Select';
 
-modeButtons.appendChild(rotateModeButton);
-modeButtons.appendChild(pointModeButton);
+modeButtons.append(rotateModeButton, pointModeButton);
 
 dwellIndicator = document.createElement('div');
 dwellIndicator.id = 'np-dwell-indicator';
@@ -1554,21 +1432,22 @@ dwellProgressBar.id = 'np-progress-bar';
 
 progressTrack.appendChild(dwellProgressBar);
 
-dwellIndicator.appendChild(selectionStatus);
-dwellIndicator.appendChild(progressTrack);
+dwellIndicator.append(selectionStatus, progressTrack);
 
-selectionModePanel.appendChild(selectionHeading);
-selectionModePanel.appendChild(modeButtons);
-selectionModePanel.appendChild(dwellIndicator);
+selectionModePanel.append(
+  selectionHeading,
+  modeButtons,
+  dwellIndicator
+);
 
 document.body.appendChild(selectionModePanel);
 
 // =====================================================
-// 38. CHANGE INTERACTION MODE
+// 27. CHANGE INTERACTION MODE
 // =====================================================
 
 function setSelectionMode(mode) {
-  if (mode !== 'rotate' && mode !== 'point') return;
+  if (!['rotate', 'point'].includes(mode)) return;
 
   selectionMode = mode;
 
@@ -1589,8 +1468,8 @@ function setSelectionMode(mode) {
   } else {
     showInfo(
       'Point-Select Mode',
-      'Switch to Brainstem and point your index finger at Midbrain, Pons, Medulla or Cerebral Aqueduct.',
-      'Hold your finger steady over a structure for 600 milliseconds.'
+      'Switch to Brainstem and point your index finger at an anatomical structure.',
+      'Hold your finger steady for 700 milliseconds.'
     );
   }
 
@@ -1606,7 +1485,7 @@ pointModeButton.addEventListener('click', () => {
 });
 
 // =====================================================
-// 39. UPDATE POINT SELECTION
+// 28. UPDATE POINT SELECTION
 // =====================================================
 
 function updatePointSelection() {
@@ -1651,9 +1530,10 @@ function updatePointSelection() {
     return;
   }
 
+  // Coordinates are normalized to the mirrored camera preview.
   pointNDC.set(
-    gestureIndexX * 2 - 1,
-    -(gestureIndexY * 2 - 1)
+    THREE.MathUtils.clamp(gestureIndexX, 0, 1) * 2 - 1,
+    -(THREE.MathUtils.clamp(gestureIndexY, 0, 1) * 2 - 1)
   );
 
   raycaster.setFromCamera(pointNDC, camera);
@@ -1670,53 +1550,178 @@ function updatePointSelection() {
 
   const hitMesh = hits[0].object;
 
-  if (!selectableStructures.has(normalizeName(hitMesh.name))) {
-    resetDwellSelection();
-    return;
-  }
-
   if (dwellCandidate !== hitMesh) {
     dwellCandidate = hitMesh;
     dwellStartTime = performance.now();
-    dwellProgress = 0;
+
+    if (dwellIndicator) {
+      dwellIndicator.style.opacity = '1';
+    }
   }
 
   const elapsed = performance.now() - dwellStartTime;
 
-  dwellProgress = THREE.MathUtils.clamp(
+  const progress = THREE.MathUtils.clamp(
     elapsed / SELECTION_DWELL_TIME,
     0,
     1
   );
 
-  if (dwellIndicator) {
-    dwellIndicator.style.opacity = '1';
-  }
-
   if (selectionStatus) {
+    const structure =
+      hitMesh.userData.anatomicalStructure;
+
     selectionStatus.textContent =
-      'Selecting ' + hitMesh.name + '...';
+      'Selecting ' + (structure?.name || hitMesh.name) + '...';
   }
 
   if (dwellProgressBar) {
     dwellProgressBar.style.width =
-      (dwellProgress * 100) + '%';
+      (progress * 100) + '%';
   }
 
   if (elapsed >= SELECTION_DWELL_TIME) {
     selectAnatomicalMesh(hitMesh);
 
+    resetDwellSelection();
+
     if (selectionStatus) {
       selectionStatus.textContent =
         'Selected: ' + hitMesh.name;
     }
-
-    resetDwellSelection();
   }
 }
 
 // =====================================================
-// 40. RESET VIEW
+// 29. GESTURE CALLBACK
+// =====================================================
+
+setHandGestureCallback(gesture => {
+  if (!gesture || !gesture.mode) return;
+
+  const nextMode = gesture.mode;
+
+  if (nextMode !== previousGestureMode) {
+    resetGestureReferences();
+  }
+
+  previousGestureMode = nextMode;
+  gestureMode = nextMode;
+
+  if (typeof gesture.x === 'number') {
+    currentHandX = gesture.x;
+  }
+
+  if (typeof gesture.y === 'number') {
+    currentHandY = gesture.y;
+  }
+
+  if (typeof gesture.pinchDistance === 'number') {
+    currentPinchDistance = gesture.pinchDistance;
+  }
+
+  if (typeof gesture.indexX === 'number') {
+    gestureIndexX = gesture.indexX;
+    lastGesturePointTime = performance.now();
+  }
+
+  if (typeof gesture.indexY === 'number') {
+    gestureIndexY = gesture.indexY;
+    lastGesturePointTime = performance.now();
+  }
+
+  if (selectionMode === 'rotate') {
+    controls.enabled =
+      gestureMode !== 'open' &&
+      gestureMode !== 'pinch';
+  } else {
+    controls.enabled = gestureMode !== 'point';
+  }
+
+  if (gestureMode !== 'point') {
+    resetDwellSelection();
+  }
+});
+
+// =====================================================
+// 30. GESTURE MOVEMENT
+// =====================================================
+
+function updateGestureControls() {
+  if (!activeModel) return;
+
+  if (selectionMode === 'rotate' && gestureMode === 'open') {
+    if (
+      previousHandX !== null &&
+      previousHandY !== null
+    ) {
+      const deltaX = currentHandX - previousHandX;
+      const deltaY = currentHandY - previousHandY;
+
+      const offset = camera.position.clone()
+        .sub(controls.target);
+
+      const spherical = new THREE.Spherical()
+        .setFromVector3(offset);
+
+      spherical.theta -= deltaX * gestureRotationSensitivity;
+      spherical.phi -= deltaY * gestureRotationSensitivity;
+
+      spherical.phi = THREE.MathUtils.clamp(
+        spherical.phi,
+        .1,
+        Math.PI - .1
+      );
+
+      camera.position
+        .setFromSpherical(spherical)
+        .add(controls.target);
+    }
+
+    previousHandX = currentHandX;
+    previousHandY = currentHandY;
+    previousPinchDistance = null;
+  }
+
+  else if (
+    selectionMode === 'rotate' &&
+    gestureMode === 'pinch'
+  ) {
+    if (previousPinchDistance !== null) {
+      const offset = camera.position.clone()
+        .sub(controls.target);
+
+      const spherical = new THREE.Spherical()
+        .setFromVector3(offset);
+
+      const zoomFactor = Math.exp(
+        (currentPinchDistance - previousPinchDistance) *
+        gestureZoomSensitivity
+      );
+
+      spherical.radius = THREE.MathUtils.clamp(
+        spherical.radius * zoomFactor,
+        controls.minDistance,
+        controls.maxDistance
+      );
+
+      camera.position
+        .setFromSpherical(spherical)
+        .add(controls.target);
+    }
+
+    previousPinchDistance = currentPinchDistance;
+    previousHandX = null;
+    previousHandY = null;
+  }
+
+  else {
+    resetGestureReferences();
+  }
+}
+
+// =====================================================
+// 31. RESET VIEW
 // =====================================================
 
 if (resetButton) {
@@ -1735,13 +1740,13 @@ if (resetButton) {
 
       'View reset. Select a structure to explore its anatomy.',
 
-      'Drag to rotate, scroll to zoom, and use hand gestures.'
+      'Drag to rotate, scroll to zoom and use hand gestures.'
     );
   });
 }
 
 // =====================================================
-// 41. ISOLATION CONTROLS
+// 32. BRAINSTEM ISOLATION CONTROLS
 // =====================================================
 
 const isolationStyle = document.createElement('style');
@@ -1752,30 +1757,23 @@ isolationStyle.textContent = `
     left: 50%;
     bottom: 24px;
     transform: translateX(-50%);
-
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 8px;
-
     padding: 10px;
-
-    background: rgba(15, 23, 42, 0.96);
+    background: rgba(15,23,42,.96);
     border: 1px solid #334155;
     border-radius: 12px;
-
     z-index: 40;
   }
 
   #isolation-controls button {
     padding: 10px 14px;
-
     border: 1px solid #475569;
     border-radius: 8px;
-
     background: #1e293b;
     color: white;
-
     cursor: pointer;
     font-size: 12px;
   }
@@ -1785,7 +1783,7 @@ isolationStyle.textContent = `
     border-color: #60a5fa;
   }
 
-  @media (max-width: 600px) {
+  @media(max-width:600px) {
     #isolation-controls {
       bottom: 10px;
       width: calc(100% - 20px);
@@ -1811,6 +1809,94 @@ const isolationOptions = [
   { label: 'Cerebral Aqueduct', value: 'cerebral_aqueduct' }
 ];
 
+function restoreAllBrainstemMeshes() {
+  if (!brainstemModel) return;
+
+  brainstemModel.root.traverse(child => {
+    if (child.isMesh) {
+      child.visible = true;
+    }
+  });
+}
+
+function isolateBrainstemStructure(value) {
+  if (!brainstemModel) return;
+
+  if (activeModel !== brainstemModel) {
+    activateModel('brainstem');
+  }
+
+  const targetName = normalizeName(value);
+  const matchingMeshes = [];
+
+  brainstemModel.root.traverse(child => {
+    if (!child.isMesh) return;
+
+    if (
+      value === 'all' ||
+      normalizeName(child.name) === targetName
+    ) {
+      matchingMeshes.push(child);
+    }
+  });
+
+  if (value !== 'all' && matchingMeshes.length === 0) {
+    showInfo(
+      'Structure Not Found',
+      'The requested structure does not have a matching separate mesh.',
+      'Check the actual GLB mesh names.'
+    );
+
+    console.warn('Isolation target not found:', value);
+    return;
+  }
+
+  clearHighlight();
+  resetDwellSelection();
+
+  brainstemModel.root.traverse(child => {
+    if (!child.isMesh) return;
+
+    child.visible =
+      value === 'all' ||
+      normalizeName(child.name) === targetName;
+  });
+
+  isolationPanel.querySelectorAll('button').forEach(button => {
+    button.classList.toggle(
+      'active',
+      button.dataset.part === value
+    );
+  });
+
+  if (value === 'all') {
+    showInfo(
+      'Complete Brainstem',
+      'All brainstem structures are visible.',
+      'Midbrain, pons, medulla and cerebral aqueduct.'
+    );
+  } else {
+    const structure = findStructure(value);
+
+    if (structure) {
+      showInfo(
+        structure.name,
+        structure.description,
+        structure.spatial_relation,
+        structure
+      );
+    } else {
+      showInfo(
+        'Brainstem Structure',
+        'The selected mesh is visible.',
+        'Anatomical description is not available.'
+      );
+    }
+  }
+
+  console.log('Brainstem isolation:', value);
+}
+
 isolationOptions.forEach(option => {
   const button = document.createElement('button');
 
@@ -1822,89 +1908,7 @@ isolationOptions.forEach(option => {
   }
 
   button.addEventListener('click', () => {
-    if (!brainstemModel) return;
-
-    if (activeModel !== brainstemModel) {
-      activateModel('brainstem');
-    }
-
-    const targetName = normalizeName(option.value);
-
-    // First check whether the requested mesh exists.
-    const matchingMeshes = [];
-
-    brainstemModel.root.traverse(child => {
-      if (!child.isMesh) return;
-
-      if (
-        option.value === 'all' ||
-        normalizeName(child.name) === targetName
-      ) {
-        matchingMeshes.push(child);
-      }
-    });
-
-    if (option.value !== 'all' && matchingMeshes.length === 0) {
-      showInfo(
-        'Structure Not Found',
-        'The requested structure does not have a matching separate mesh.',
-        'Check the actual mesh names in the browser Console.'
-      );
-
-      console.warn(
-        'Isolation target not found:',
-        option.value
-      );
-
-      return;
-    }
-
-    clearHighlight();
-    resetDwellSelection();
-
-    // Apply visibility only after confirming the target exists.
-    brainstemModel.root.traverse(child => {
-      if (!child.isMesh) return;
-
-      child.visible =
-        option.value === 'all' ||
-        normalizeName(child.name) === targetName;
-    });
-
-    isolationPanel.querySelectorAll('button').forEach(item => {
-      item.classList.toggle(
-        'active',
-        item.dataset.part === option.value
-      );
-    });
-
-    if (option.value === 'all') {
-      showInfo(
-        'Complete Brainstem',
-        'All brainstem structures are visible. Select any structure to inspect its anatomy.',
-        'Midbrain, pons, medulla and cerebral aqueduct.'
-      );
-
-    } else {
-      const structure = findStructure(option.value);
-
-      if (structure) {
-        showInfo(
-          structure.name,
-          structure.description,
-          structure.spatial_relation,
-          structure
-        );
-      } else {
-        showInfo(
-          'Brainstem Structure',
-          'The selected mesh is visible.',
-          'Anatomical description is not available.'
-        );
-      }
-    }
-
-    console.log('Brainstem isolation:', option.value);
+    isolateBrainstemStructure(option.value);
   });
 
   isolationPanel.appendChild(button);
@@ -1913,7 +1917,26 @@ isolationOptions.forEach(option => {
 document.body.appendChild(isolationPanel);
 
 // =====================================================
-// 42. ANIMATION
+// 33. LIGHTING
+// =====================================================
+
+scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x596070, 1.2));
+
+const mainLight = new THREE.DirectionalLight(0xffffff, 2.5);
+mainLight.position.set(5, 8, 10);
+scene.add(mainLight);
+
+const fillLight = new THREE.DirectionalLight(0xb5cfff, 1.5);
+fillLight.position.set(-7, 2, -5);
+scene.add(fillLight);
+
+const backLight = new THREE.DirectionalLight(0xffffff, 1.5);
+backLight.position.set(0, -5, -8);
+scene.add(backLight);
+
+// =====================================================
+// 34. ANIMATION LOOP
 // =====================================================
 
 function animate() {
@@ -1931,7 +1954,7 @@ function animate() {
 animate();
 
 // =====================================================
-// 43. RESPONSIVE RESIZE
+// 35. RESPONSIVE RESIZE
 // =====================================================
 
 window.addEventListener('resize', () => {
@@ -1949,11 +1972,13 @@ window.addEventListener('resize', () => {
 });
 
 // =====================================================
-// 44. INITIALIZE NEUROPATH
+// 36. INITIALIZE NEUROPATH 4.1
 // =====================================================
 
 async function initialize() {
-  console.log('Starting NeuroPath 3.6.0...');
+  console.log('Starting NeuroPath 4.1.0...');
+
+  renderModuleNavigation();
 
   await loadBrainstemData();
 
@@ -1963,4 +1988,4 @@ async function initialize() {
 
 initialize();
 
-console.log('NeuroPath 3.6.0 initialized.');
+console.log('NeuroPath 4.1.0 initialized.');

@@ -5,8 +5,8 @@ import {
 } from '@mediapipe/tasks-vision';
 
 // =====================================================
-// NEUROPATH 3.5.0
-// STABILIZED HAND TRACKING + IMPROVED UI POSITION
+// NEUROPATH 4.0
+// STABLE HAND TRACKING + COMPACT CAMERA UI
 // =====================================================
 
 let handLandmarker = null;
@@ -101,55 +101,71 @@ function createCameraPanel() {
 
   style.textContent = `
     /* =========================================
-       CAMERA PANEL - BOTTOM LEFT
+       COMPACT CAMERA PANEL
     ========================================= */
 
     #neuropath-camera-panel {
-      position: fixed;
-      left: 20px;
-      bottom: 20px;
-      right: auto;
+      position: fixed !important;
 
-      width: 270px;
-      padding: 12px;
+      left: 20px !important;
+      bottom: 20px !important;
+      right: auto !important;
+
+      width: 250px;
+
+      padding: 11px;
 
       z-index: 25;
 
-      background: rgba(8, 18, 38, 0.96);
+      background: rgba(8, 18, 38, 0.97);
+
       border: 1px solid #2878c8;
       border-radius: 12px;
 
       color: white;
+
       font-family: Arial, sans-serif;
 
       box-shadow: 0 8px 28px rgba(0,0,0,0.35);
+
       box-sizing: border-box;
     }
 
+    /* HEADER */
+
     .np-camera-header {
       display: flex;
+
       justify-content: space-between;
       align-items: center;
+
       gap: 8px;
 
       font-size: 10px;
       font-weight: bold;
-      letter-spacing: 0.7px;
 
-      margin-bottom: 10px;
+      letter-spacing: 0.6px;
+
+      margin-bottom: 8px;
     }
 
     #np-camera-status {
       color: #ffb74d;
-      font-size: 10px;
+      font-size: 9px;
+      white-space: nowrap;
     }
+
+    /* CAMERA PREVIEW */
 
     .np-camera-view {
       position: relative;
+
       width: 100%;
+
       aspect-ratio: 4 / 3;
 
       overflow: hidden;
+
       border-radius: 8px;
 
       background: #101b2c;
@@ -158,12 +174,14 @@ function createCameraPanel() {
     #np-hand-video,
     #np-hand-canvas {
       position: absolute;
+
       inset: 0;
 
       width: 100%;
       height: 100%;
 
       object-fit: cover;
+
       transform: scaleX(-1);
     }
 
@@ -173,22 +191,29 @@ function createCameraPanel() {
 
     #np-camera-placeholder {
       position: absolute;
+
       inset: 0;
 
       display: flex;
+
       align-items: center;
       justify-content: center;
 
       color: #9aacc5;
-      font-size: 12px;
+
+      font-size: 11px;
 
       pointer-events: none;
     }
 
+    /* BUTTONS */
+
     .np-camera-controls {
       display: flex;
-      gap: 8px;
-      margin-top: 10px;
+
+      gap: 7px;
+
+      margin-top: 9px;
     }
 
     .np-camera-controls button {
@@ -197,12 +222,15 @@ function createCameraPanel() {
       padding: 8px 5px;
 
       border: none;
+
       border-radius: 6px;
 
-      font-size: 11px;
+      font-size: 10px;
       font-weight: bold;
 
       cursor: pointer;
+
+      transition: background 0.2s;
     }
 
     #np-camera-start {
@@ -210,9 +238,17 @@ function createCameraPanel() {
       color: white;
     }
 
+    #np-camera-start:hover:not(:disabled) {
+      background: #2998fa;
+    }
+
     #np-camera-stop {
       background: #26374e;
       color: white;
+    }
+
+    #np-camera-stop:hover:not(:disabled) {
+      background: #354d69;
     }
 
     .np-camera-controls button:disabled {
@@ -220,37 +256,45 @@ function createCameraPanel() {
       cursor: not-allowed;
     }
 
+    /* ACTIVE GESTURE */
+
     #np-active-gesture {
-      margin-top: 9px;
+      margin-top: 8px;
+
       padding: 7px;
 
       background: rgba(40, 120, 200, 0.15);
+
       border-radius: 6px;
 
       color: #55e6a5;
-      font-size: 11px;
+
+      font-size: 10px;
       font-weight: bold;
     }
 
+    /* FOOTER */
+
     .np-camera-footer {
       color: #9aacc5;
-      font-size: 10px;
 
-      margin-top: 9px;
+      font-size: 9px;
+
+      margin-top: 8px;
+
       line-height: 1.5;
     }
 
-    /* =========================================
-       MOBILE POSITION
-    ========================================= */
+    /* MOBILE */
 
     @media (max-width: 600px) {
       #neuropath-camera-panel {
-        width: 220px;
+        width: 210px;
 
-        left: 10px;
-        right: auto;
-        bottom: 10px;
+        left: 10px !important;
+        bottom: 10px !important;
+
+        right: auto !important;
 
         padding: 9px;
       }
@@ -272,6 +316,7 @@ function createCameraPanel() {
   ctx = canvas.getContext('2d');
 
   statusText = document.getElementById('np-camera-status');
+
   startButton = document.getElementById('np-camera-start');
   stopButton = document.getElementById('np-camera-stop');
 
@@ -318,8 +363,11 @@ async function initializeHandLandmarker() {
       modelAssetPath: modelUrl,
       delegate: 'GPU'
     },
+
     runningMode: 'VIDEO',
+
     numHands: 1,
+
     minHandDetectionConfidence: 0.65,
     minHandPresenceConfidence: 0.65,
     minTrackingConfidence: 0.65
@@ -330,8 +378,12 @@ async function initializeHandLandmarker() {
       vision,
       options
     );
+
   } catch (error) {
-    console.warn('GPU initialization failed. Trying CPU.', error);
+    console.warn(
+      'GPU initialization failed. Trying CPU.',
+      error
+    );
 
     options.baseOptions.delegate = 'CPU';
 
@@ -369,9 +421,11 @@ async function startHandTracking() {
     cameraStream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: 'user',
+
         width: { ideal: 640 },
         height: { ideal: 480 }
       },
+
       audio: false
     });
 
@@ -462,7 +516,9 @@ function getFingerState(landmarks) {
 
   return {
     fingerStates,
+
     extendedFingers: fingerStates.filter(Boolean).length,
+
     indexExtended: fingerStates[0],
     middleExtended: fingerStates[1],
     ringExtended: fingerStates[2],
@@ -500,6 +556,7 @@ function classifyGesture(landmarks) {
   if (extendedFingers >= 4) {
     mode = 'open';
     wasPinching = false;
+
   } else if (
     indexExtended &&
     !middleExtended &&
@@ -508,15 +565,18 @@ function classifyGesture(landmarks) {
   ) {
     mode = 'point';
     wasPinching = false;
+
   } else {
     if (wasPinching) {
       wasPinching = pinchRatio < PINCH_EXIT_THRESHOLD;
+
     } else {
       wasPinching = pinchRatio < PINCH_ENTER_THRESHOLD;
     }
 
     if (wasPinching && extendedFingers >= 2) {
       mode = 'pinch';
+
     } else {
       wasPinching = false;
 
@@ -547,11 +607,15 @@ function classifyGesture(landmarks) {
 
   return {
     mode,
+
     x: 1 - palmX,
     y: palmY,
+
     pinchDistance,
     pinchRatio,
+
     extendedFingers,
+
     indexX,
     indexY
   };
@@ -598,9 +662,12 @@ function smoothGesture(gesture) {
 
   return {
     ...gesture,
+
     x: smoothedX,
     y: smoothedY,
+
     pinchDistance: smoothedPinchDistance,
+
     indexX: smoothedIndexX,
     indexY: smoothedIndexY
   };
@@ -613,6 +680,7 @@ function smoothGesture(gesture) {
 function stabilizeGesture(gesture) {
   if (gesture.mode === candidateMode) {
     candidateFrames++;
+
   } else {
     candidateMode = gesture.mode;
     candidateFrames = 1;
@@ -655,7 +723,9 @@ function detectHands() {
         drawHandLandmarks(landmarks);
 
         const rawGesture = classifyGesture(landmarks);
+
         const stableGesture = stabilizeGesture(rawGesture);
+
         const finalGesture = smoothGesture(stableGesture);
 
         gestureCallback(finalGesture);
@@ -687,7 +757,8 @@ function detectHands() {
         );
 
         if (activeGesture) {
-          activeGesture.textContent = 'Gesture: No hand detected';
+          activeGesture.textContent =
+            'Gesture: No hand detected';
         }
       }
     }
@@ -740,6 +811,7 @@ function drawHandLandmarks(landmarks) {
   const indexTip = landmarks[8];
 
   ctx.beginPath();
+
   ctx.arc(
     indexTip.x * canvas.width,
     indexTip.y * canvas.height,
@@ -774,6 +846,7 @@ function drawHandLandmarks(landmarks) {
 function stopCameraStream() {
   if (cameraStream) {
     cameraStream.getTracks().forEach(track => track.stop());
+
     cameraStream = null;
   }
 
@@ -800,6 +873,7 @@ function stopHandTracking() {
 
   if (animationFrameId !== null) {
     cancelAnimationFrame(animationFrameId);
+
     animationFrameId = null;
   }
 
@@ -840,6 +914,7 @@ if (document.readyState === 'loading') {
     createCameraPanel,
     { once: true }
   );
+
 } else {
   createCameraPanel();
 }
